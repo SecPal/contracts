@@ -22,6 +22,30 @@ const historyPath = '/employees/{employee}/establishment-assignments'
 const evidencePath = '/employees/{employee}/personnel-evidence'
 const termsPath = `${periodsPath}/{period}/applicable-terms`
 
+test('separates an agreed fixed-term period from its evidenced end decision', () => {
+  const requestType = 'application/json'
+  const examplesAt = (path) =>
+    paths[path].post.requestBody.content[requestType].examples
+  const agreed = examplesAt(periodsPath).agreedFixedTerm.value
+  const reviewed = examplesAt(`${periodsPath}/{period}/end-boundary-reviews`)
+    .fixedTermExpiry.value
+  const approved = examplesAt(`${periodsPath}/{period}/end-decisions`)
+    .fixedTermExpiry.value
+
+  assert.ok(Date.parse(agreed.valid_from) < Date.parse(agreed.valid_until))
+  assert.equal(reviewed.basis, 'fixed_term_expiry')
+  assert.equal(reviewed.evidence_id, agreed.initial_terms.evidence_id)
+  assert.equal(reviewed.effective_at, agreed.valid_until)
+  assert.equal(approved.basis, reviewed.basis)
+  assert.equal(approved.effective_at, reviewed.effective_at)
+  assert.equal(approved.evidence_id, reviewed.evidence_id)
+  assert.ok(approved.boundary_id)
+  assert.match(
+    paths[`${periodsPath}/{period}/end-decisions`].post.description,
+    /scheduled expiry alone cannot authorize irreversible account deletion/i
+  )
+})
+
 test('keeps employment periods, terms, and establishment assignments independent', () => {
   const {
     Employee,
