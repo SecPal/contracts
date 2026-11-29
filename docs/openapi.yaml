@@ -5489,6 +5489,7 @@ components:
         valid_until:
           type: [string, 'null']
           format: date-time
+          description: Exclusive contractual expiry agreed in the initial terms. Confirmation or correction of the actual end requires a separate evidenced decision.
         initial_terms:
           $ref: '#/components/schemas/InitialEmploymentTerms'
         establishment_id:
@@ -5559,6 +5560,7 @@ components:
           $ref: '#/components/schemas/ApiTimestamp'
         valid_until:
           $ref: '#/components/schemas/NullableApiTimestamp'
+          description: Exclusive effective boundary from the current approved end decision when present, or from the original contractual expiry. This value alone does not establish a confirmed end.
 
     EmploymentTermsVersion:
       type: object
@@ -12035,6 +12037,11 @@ paths:
         foreign or inaccessible reference gives the same response as an absent
         reference.
 
+        An agreed fixed-term period records the contractual expiry in
+        `valid_until`. This expiry limits the effective interval and the
+        employment basis for membership. A separate evidenced end decision
+        confirms or corrects the actual employment end.
+
         A bounded end at or before the start returns 422. An overlap with an
         existing period or an assignment coverage conflict returns 409 and
         prevents all three writes. Adjacent periods may meet at the same
@@ -12075,6 +12082,16 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/EmploymentPeriodCreateRequest'
+            examples:
+              agreedFixedTerm:
+                value:
+                  establishment_id: 780e8400-e29b-41d4-a716-446655440000
+                  valid_from: '2026-08-01T00:00:00Z'
+                  valid_until: '2026-12-31T23:00:00Z'
+                  initial_terms:
+                    contract_type: part_time
+                    evidence_id: 550e8400-e29b-41d4-a716-446655440041
+                    weekly_hours: 32
       responses:
         '201':
           description: Employment period recorded
@@ -12789,7 +12806,7 @@ paths:
       tags:
         - Employees
       x-activation-issue: SecPal/api#3115
-      description: Requires a current active membership and explicit permission for the action, document classification and applicable Employee scope. Requires observation authority and applicable evidence for the exact period, basis and effective instant. Review authenticates the boundary for a separate end decision. Fixed-term expiry also requires the governing terms evidence and confirmed actual end.
+      description: Requires a current active membership and explicit permission for the action, document classification and applicable Employee scope. Requires observation authority and applicable evidence for the exact period, basis and effective instant. Review authenticates the boundary for a separate end decision. A fixed-term expiry review requires the governing terms evidence and takes place at or after the effective instant.
       security:
         - BearerAuth: []
         - SessionAuth: []
@@ -12806,6 +12823,12 @@ paths:
                   basis: ordinary_termination
                   evidence_id: 550e8400-e29b-41d4-a716-446655440040
                   authority_reference: 550e8400-e29b-41d4-a716-446655440055
+                  effective_at: '2026-12-31T23:00:00Z'
+              fixedTermExpiry:
+                value:
+                  basis: fixed_term_expiry
+                  evidence_id: 550e8400-e29b-41d4-a716-446655440041
+                  authority_reference: 550e8400-e29b-41d4-a716-446655440061
                   effective_at: '2026-12-31T23:00:00Z'
       responses:
         '201':
@@ -12838,7 +12861,10 @@ paths:
       tags:
         - Employees
       x-activation-issue: SecPal/api#3115
-      description: Requires a current active membership and explicit permission for the action, document classification and applicable Employee scope. Requires evidence approval authority and the separately reviewed boundary. Original writing and validated receipt are required where applicable. A correction cites the current approval and preserves prior decisions and terms. An extended interval needs authorized Establishment coverage. The transaction preserves unrelated valid grants, future bases and other Tenant memberships.
+      description: |
+        Requires a current active membership and explicit permission for the action, document classification and applicable Employee scope. Requires evidence approval authority and the separately reviewed boundary. Original writing and validated receipt are required where applicable.
+
+        The decision confirms the actual end independently of the original contractual expiry. Scheduled expiry alone cannot authorize irreversible account deletion. A correction cites the current approval and preserves prior decisions, the original contractual expiry and the governing terms. An extended interval needs authorized Establishment coverage. The transaction preserves unrelated valid grants, future bases and other Tenant memberships.
       security:
         - BearerAuth: []
         - SessionAuth: []
@@ -12874,6 +12900,14 @@ paths:
                     - 550e8400-e29b-41d4-a716-446655440058
                   replaces_approval_id: 550e8400-e29b-41d4-a716-446655440059
                   coverage_establishment_id: 550e8400-e29b-41d4-a716-446655440060
+              fixedTermExpiry:
+                value:
+                  basis: fixed_term_expiry
+                  evidence_id: 550e8400-e29b-41d4-a716-446655440041
+                  authority_reference: 550e8400-e29b-41d4-a716-446655440062
+                  effective_at: '2026-12-31T23:00:00Z'
+                  reason: The governing agreement and the reviewed facts establish the actual expiry.
+                  boundary_id: 550e8400-e29b-41d4-a716-446655440063
       responses:
         '201':
           description: Created employment-end approval reference
