@@ -280,3 +280,29 @@ test('validates allowed and denied wire values with the locked OpenAPI validator
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test('aligns invitation registration and examples with the account password policy', () => {
+  const registration = paths['/auth/invitations/{operationId}/register'].post
+  const body = request(registration)
+  assert.equal(
+    body.schema.$ref,
+    '#/components/schemas/RegisterInvitedIdentityRequest'
+  )
+  const password =
+    spec.components.schemas.RegisterInvitedIdentityRequest.properties.password
+  assert.deepEqual(
+    [password.type, password.format, password.minLength, password.maxLength],
+    ['string', 'password', 12, 512]
+  )
+  assert.equal(password.writeOnly, true)
+  assert.match(password.description, /compromised/i)
+  assert.ok(Object.keys(body.examples).length > 0)
+  for (const { value } of Object.values(body.examples)) {
+    assert.ok(value.password.length >= password.minLength)
+    assert.ok(value.password.length <= password.maxLength)
+    assert.match(value.password, /[a-z]/)
+    assert.match(value.password, /[A-Z]/)
+    assert.match(value.password, /[0-9]/)
+    assert.match(value.password, /[^A-Za-z0-9]/)
+  }
+})

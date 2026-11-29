@@ -2264,6 +2264,10 @@ components:
         password:
           type: string
           format: password
+          minLength: 12
+          maxLength: 512
+          writeOnly: true
+          description: Include upper- and lowercase characters, a number, and a symbol. Compromised passwords are rejected.
         employee_proof:
           $ref: '#/components/schemas/EmployeeLinkProof'
           writeOnly: true
@@ -10671,13 +10675,13 @@ paths:
                 value:
                   token: synthetic-invitation-verifier
                   name: Sample User
-                  password: example-password-keep-private
+                  password: Synthetic-invitation-example-2026!
               newEmployeeLink:
                 summary: Register and establish an Employee linkage
                 value:
                   token: synthetic-invitation-verifier
                   name: Example Display Name
-                  password: example-password-keep-private
+                  password: Synthetic-invitation-example-2026!
                   employee_proof:
                     first_name: Erika
                     last_name: Musterfrau
