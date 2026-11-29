@@ -272,6 +272,92 @@ test('accepts the repository domain contract', () => {
   assert.equal(result.status, 0, result.stderr)
 })
 
+test('uses lossless canonical BIGINT strings for Activity wire identifiers', () => {
+  const identifier = { $ref: '#/components/schemas/PositiveBigIntId' }
+  const schema = schemas.PositiveBigIntId
+  assert.deepEqual(schemas.Activity.properties.id, identifier)
+  assert.deepEqual(schemas.Activity.properties.tenant_id, identifier)
+  for (const value of ['1', '9007199254740993', '9223372036854775807']) {
+    assert.equal(matchesSchemaPattern(schema, value), true, value)
+  }
+  for (const value of [
+    1,
+    '0',
+    '01',
+    '+1',
+    '1\n',
+    '9007199254740993.0',
+    '9223372036854775808',
+    '10000000000000000000',
+    '550e8400-e29b-41d4-a716-446655440001',
+  ]) {
+    assert.equal(matchesSchemaPattern(schema, value), false, String(value))
+  }
+  for (const suffix of ['', '/verify']) {
+    const operation = paths[`/activity-logs/{activity}${suffix}`].get
+    const activity = operation.parameters
+      .map((parameter) => resolveParameter(contract, parameter))
+      .find(
+        ({ name, in: location }) => name === 'activity' && location === 'path'
+      )
+    assert.deepEqual(activity?.schema, identifier)
+  }
+  const verification =
+    paths['/activity-logs/{activity}/verify'].get.responses['200'].content[
+      'application/json'
+    ].schema.properties.data.properties
+  assert.deepEqual(verification.activity_id, identifier)
+})
+
+test('rejects a JSON number in an Activity wire example', () => {
+  const candidate = structuredClone(contract)
+  const response = candidate.paths['/activity-logs'].get.responses['200']
+  response.content[
+    'application/json'
+  ].examples.paginatedResponse.value.data[0].id = 9007199254740992
+
+  const result = runGuard(candidate)
+  assert.notEqual(result.status, 0, result.stdout)
+  assert.match(
+    result.stderr,
+    /Activity and Tenant identifiers must retain canonical BIGINT strings/
+  )
+})
+
+test('preserves unavailable Activity evidence as distinct from an invalid proof', () => {
+  const verification = {
+    $ref: '#/components/schemas/ActivityVerificationStatus',
+  }
+  assert.deepEqual(schemas.Activity.properties.verification, verification)
+  const response =
+    paths['/activity-logs/{activity}/verify'].get.responses['200'].content[
+      'application/json'
+    ]
+  assert.deepEqual(
+    response.schema.properties.data.properties.verification,
+    verification
+  )
+  for (const field of [
+    'chain_valid',
+    'chain_link_valid',
+    'merkle_valid',
+    'ots_valid',
+  ]) {
+    assert.deepEqual(
+      schemas.ActivityVerificationStatus.properties[field].type,
+      ['boolean', 'null']
+    )
+  }
+  assert.equal(
+    response.examples.otsNotYetAnchored.value.data.verification.ots_valid,
+    null
+  )
+  assert.equal(
+    response.examples.merkleInvalid.value.data.verification.merkle_valid,
+    false
+  )
+})
+
 test('generic OpenAPI validation rejects unknown transactional billing address properties', () => {
   const result = validateTransactionalRequest({
     customer: {

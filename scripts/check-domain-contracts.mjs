@@ -27,6 +27,75 @@ const resolveParameter = (parameter) => {
   return componentParameters[parameter.$ref.slice(parameterRefPrefix.length)]
 }
 
+const activityIdRef = '#/components/schemas/PositiveBigIntId'
+const activityIdSchema = schemas.PositiveBigIntId
+const activityListPath = '/activity-logs'
+const activityDetailPath = '/activity-logs/{activity}'
+const activityVerifyPath = '/activity-logs/{activity}/verify'
+const activityResponse = (pathName) =>
+  paths[pathName]?.get?.responses?.['200']?.content?.['application/json']
+const activityExamples = (pathName) =>
+  Object.values(activityResponse(pathName)?.examples ?? {}).map(
+    (example) => example.value?.data
+  )
+const activityItems = [
+  ...activityExamples(activityListPath).flat(),
+  ...activityExamples(activityDetailPath),
+]
+const activityVerificationExamples = activityExamples(activityVerifyPath)
+const validActivityId = (value) => matchesSchemaPattern(activityIdSchema, value)
+
+if (
+  activityIdSchema?.minLength !== 1 ||
+  activityIdSchema?.maxLength !== 19 ||
+  !['1', '9007199254740993', '9223372036854775807'].every(validActivityId) ||
+  [
+    42,
+    '0',
+    '+1',
+    '01',
+    '1\n',
+    '9223372036854775808',
+    '10000000000000000000',
+  ].some(validActivityId) ||
+  schemas.Activity?.properties?.id?.$ref !== activityIdRef ||
+  schemas.Activity?.properties?.tenant_id?.$ref !== activityIdRef ||
+  activityResponse(activityVerifyPath)?.schema?.properties?.data?.properties
+    ?.activity_id?.$ref !== activityIdRef ||
+  activityItems.length === 0 ||
+  !activityItems.every(
+    (item) => validActivityId(item?.id) && validActivityId(item?.tenant_id)
+  ) ||
+  activityVerificationExamples.length === 0 ||
+  !activityVerificationExamples.every((item) =>
+    validActivityId(item?.activity_id)
+  )
+) {
+  errors.push(
+    'Activity and Tenant identifiers must retain canonical BIGINT strings in schemas and wire examples.'
+  )
+}
+
+for (const pathName of [activityDetailPath, activityVerifyPath]) {
+  const operation = paths[pathName]?.get
+  if (
+    !operation?.parameters
+      ?.map(resolveParameter)
+      .some(
+        (parameter) =>
+          parameter?.name === 'activity' &&
+          parameter.in === 'path' &&
+          parameter.required === true &&
+          parameter.schema?.$ref === activityIdRef
+      ) ||
+    operation.responses?.['404']?.$ref !== '#/components/responses/NotFound'
+  ) {
+    errors.push(
+      `GET ${pathName} must bind the decimal Activity identifier without disclosing unauthorized records.`
+    )
+  }
+}
+
 function containsRequiredStructure(actual, required) {
   if (Array.isArray(required)) {
     return (
