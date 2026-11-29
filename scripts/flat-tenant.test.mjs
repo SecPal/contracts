@@ -59,9 +59,14 @@ test('keeps employment periods, terms, and establishment assignments independent
   assert.ok(paths[periodsPath].post.responses['409'])
   assert.ok(paths[historyPath].post.responses['409'])
   assert.ok(paths[termsPath].get.responses['409'])
-  for (const path of [periodsPath, historyPath, termsPath, evidencePath]) {
+  for (const path of [periodsPath, historyPath, termsPath]) {
     assert.ok(paths[path].get.responses['404'], path)
   }
+  assert.equal(
+    paths[evidencePath].get.responses['403'].$ref,
+    '#/components/responses/PersonnelEvidenceUnavailable'
+  )
+  assert.equal(paths[evidencePath].get.responses['404'], undefined)
   for (const path of [
     periodsPath,
     historyPath,
@@ -146,12 +151,11 @@ test('limits encrypted search to exact authorized lookup and gates personnel evi
   assert.match(filter.description, /authorized/i)
   const evidence = schemas.PersonnelEvidence
   assert.ok(evidence, 'missing personnel evidence projection')
-  assert.match(evidence.description, /permission.*scope.*classification/is)
-  for (const schema of [
-    schemas.PersonnelDocumentEvidence,
-    schemas.PersonnelTerminationEvidence,
-    schemas.EmployeeDocumentResource,
-  ]) {
+  assert.match(
+    paths[evidencePath].get.description,
+    /explicit permission.*classification.*scope/is
+  )
+  for (const schema of [evidence, schemas.PersonnelReference]) {
     assert.equal(schema.additionalProperties, false)
     for (const field of ['file_path', 'ciphertext', 'blind_index', 'key_id']) {
       assert.equal(schema.properties[field], undefined, field)
@@ -191,8 +195,8 @@ test('uses canonical response timestamps for personnel and establishment resourc
       valid_from: 'ApiTimestamp',
       valid_until: 'NullableApiTimestamp',
     },
-    PersonnelDocumentEvidence: { recorded_at: 'ApiTimestamp' },
-    PersonnelTerminationEvidence: { recorded_at: 'ApiTimestamp' },
+    PersonnelEvidenceObservation: { observed_at: 'ApiTimestamp' },
+    PersonnelEmploymentEndDecision: { effective_at: 'ApiTimestamp' },
   })) {
     for (const [field, component] of Object.entries(fields)) {
       assert.equal(
@@ -296,15 +300,19 @@ test('validates new wire examples and rejects tenancy hints, aliases, and sensit
     candidate.paths[evidencePath].get.responses['200'].content[
       'application/json'
     ]
-  const [draft] = evidence.example
-  const withoutMilestone = { ...draft }
-  delete withoutMilestone.termination_milestone
+  const [agreement] = evidence.example
+  const withoutClassification = { ...agreement }
+  delete withoutClassification.classification
   delete evidence.example
   evidence.examples = {
-    authorizedDraft: { value: [draft] },
-    missingMilestone: { value: [withoutMilestone] },
-    leakedEvidenceStorage: { value: [{ ...draft, file_path: 'private.pdf' }] },
-    agreementWithTermination: { value: [{ ...draft, kind: 'agreement' }] },
+    authorizedMetadata: { value: [agreement] },
+    missingClassification: { value: [withoutClassification] },
+    leakedEvidenceStorage: {
+      value: [{ ...agreement, file_path: 'private.pdf' }],
+    },
+    agreementWithTermination: {
+      value: [{ ...agreement, termination_milestone: 'received' }],
+    },
   }
 
   const directory = mkdtempSync(join(tmpdir(), 'flat-tenant-'))
@@ -335,7 +343,7 @@ test('validates new wire examples and rejects tenancy hints, aliases, and sensit
       'missingContractType',
       'nonCanonicalTermsTimestamp',
       'leakedTermKey',
-      'missingMilestone',
+      'missingClassification',
       'leakedEvidenceStorage',
       'agreementWithTermination',
     ]) {
@@ -347,7 +355,7 @@ test('validates new wire examples and rejects tenancy hints, aliases, and sensit
     for (const name of [
       ...names.map((name) => `${name}Allowed`),
       'applicable',
-      'authorizedDraft',
+      'authorizedMetadata',
     ]) {
       assert.ok(
         !diagnostics.includes(`examples/${name}/value`),
