@@ -580,7 +580,6 @@ const customerAllowedProperties = new Set([
   'is_active',
   'sites_count',
   'sites',
-  'assignments',
   'customer_establishments',
   'created_at',
   'updated_at',
@@ -607,8 +606,6 @@ const resourceSchemaInventories = {
     'valid_from',
     'valid_until',
     'customer',
-    'assignments',
-    'assigned_users_count',
     'cost_centers_count',
     'created_at',
     'updated_at',
@@ -646,13 +643,10 @@ const conditionalResourceFields = {
   Customer: {
     sites_count: 'NonNegativeRelationshipCount',
     sites: 'CustomerSitesRelationship',
-    assignments: 'CustomerAssignmentsRelationship',
     customer_establishments: 'CustomerEstablishmentRelationship',
   },
   Site: {
     customer: 'SiteCustomerRelationship',
-    assignments: 'SiteAssignmentsRelationship',
-    assigned_users_count: 'NonNegativeRelationshipCount',
     cost_centers_count: 'NonNegativeRelationshipCount',
   },
 }
@@ -672,10 +666,8 @@ for (const [schemaName, fields] of Object.entries(conditionalResourceFields)) {
 
 const relationshipSchemas = [
   'CustomerSitesRelationship',
-  'CustomerAssignmentsRelationship',
   'CustomerEstablishmentRelationship',
   'SiteCustomerRelationship',
-  'SiteAssignmentsRelationship',
 ]
 for (const schemaName of relationshipSchemas) {
   if (
@@ -687,111 +679,6 @@ for (const schemaName of relationshipSchemas) {
       `${schemaName} must document eager-loading presence and omission.`
     )
   }
-}
-
-for (const [schemaName, itemSchemaName] of [
-  ['CustomerAssignmentsRelationship', 'EmbeddedCustomerAssignment'],
-  ['SiteAssignmentsRelationship', 'EmbeddedSiteAssignment'],
-]) {
-  if (
-    schemas[schemaName]?.items?.$ref !==
-    `#/components/schemas/${itemSchemaName}`
-  ) {
-    errors.push(`${schemaName} must use ${itemSchemaName} items.`)
-  }
-}
-
-const assignmentSchemaProperties = {
-  EmbeddedCustomerAssignment: [
-    'id',
-    'customer_id',
-    'user_id',
-    'role',
-    'valid_from',
-    'valid_until',
-    'notes',
-    'is_active',
-    'user',
-    'created_at',
-    'updated_at',
-  ],
-  EmbeddedSiteAssignment: [
-    'id',
-    'site_id',
-    'user_id',
-    'role',
-    'valid_from',
-    'valid_until',
-    'notes',
-    'is_active',
-    'user',
-    'created_at',
-    'updated_at',
-  ],
-  CustomerAssignment: [
-    'id',
-    'role',
-    'is_active',
-    'valid_from',
-    'valid_until',
-    'notes',
-    'user',
-    'customer',
-    'created_at',
-    'updated_at',
-  ],
-  SiteAssignment: [
-    'id',
-    'role',
-    'is_active',
-    'valid_from',
-    'valid_until',
-    'notes',
-    'user',
-    'site',
-    'created_at',
-    'updated_at',
-  ],
-}
-for (const [schemaName, expectedProperties] of Object.entries(
-  assignmentSchemaProperties
-)) {
-  const schema = schemas[schemaName]
-  if (
-    schema?.type !== 'object' ||
-    schema.additionalProperties !== false ||
-    JSON.stringify(Object.keys(schema.properties ?? {})) !==
-      JSON.stringify(expectedProperties) ||
-    JSON.stringify(schema.required) !== JSON.stringify(expectedProperties) ||
-    Object.hasOwn(schema.properties ?? {}, 'is_primary')
-  ) {
-    errors.push(`${schemaName} must match its runtime assignment resource.`)
-  }
-}
-for (const schemaName of [
-  'EmbeddedCustomerAssignment',
-  'EmbeddedSiteAssignment',
-]) {
-  const userId = schemas[schemaName]?.properties?.user_id
-  if (
-    JSON.stringify(userId?.type) !== JSON.stringify(['string', 'null']) ||
-    userId?.format !== 'uuid' ||
-    !/user was deleted.*history is preserved/i.test(userId?.description ?? '')
-  ) {
-    errors.push(
-      `${schemaName}.user_id must preserve nullable deleted-user history.`
-    )
-  }
-}
-if (
-  schemas.AssignmentUser?.type !== 'object' ||
-  schemas.AssignmentUser.additionalProperties !== false ||
-  JSON.stringify(Object.keys(schemas.AssignmentUser.properties ?? {})) !==
-    JSON.stringify(['id', 'name', 'email']) ||
-  JSON.stringify(schemas.AssignmentUser.required) !==
-    JSON.stringify(['id', 'name', 'email'])
-) {
-  errors.push('AssignmentUser must remain a closed minimal user response.')
 }
 
 const relationshipCount = schemas.NonNegativeRelationshipCount
@@ -827,12 +714,12 @@ const customerDetail = paths['/customers/{customer}']?.get
 const customerUpdateOperation = paths['/customers/{customer}']?.patch
 const customerSites = paths['/customers/{customer}/sites']?.get
 if (
-  !/eager loads.*assignments.*customer_establishments.*does not eager load.*sites/is.test(
+  !/eager loads.*sites_count.*customer_establishments.*does not eager load.*sites/is.test(
     customerList?.description ?? ''
   )
 ) {
   errors.push(
-    'GET /customers relationship presence must match its eager-loaded assignments and customer establishments.'
+    'GET /customers relationship presence must match its eager-loaded customer establishments and visible site count.'
   )
 }
 for (const [label, operation] of [
@@ -840,7 +727,7 @@ for (const [label, operation] of [
   ['PATCH /customers/{customer}', customerUpdateOperation],
 ]) {
   if (
-    !/eager loads.*customer_establishments.*sites.*assignments.*count.*omitted/is.test(
+    !/eager loads.*customer_establishments.*sites.*count.*omitted/is.test(
       operation?.description ?? ''
     )
   ) {
@@ -850,12 +737,12 @@ for (const [label, operation] of [
   }
 }
 if (
-  !/eager loads.*assignments.*customer.*counts.*omitted/is.test(
+  !/customer.*relationship.*counts.*omitted/is.test(
     customerSites?.description ?? ''
   )
 ) {
   errors.push(
-    'GET /customers/{customer}/sites relationship presence must match its eager-loaded assignments.'
+    'GET /customers/{customer}/sites relationship presence must omit the parent customer and relationship counts.'
   )
 }
 
@@ -884,13 +771,13 @@ if (
     (customer) =>
       !Number.isInteger(customer?.sites_count) ||
       customer.sites_count < 0 ||
-      !Array.isArray(customer?.assignments) ||
+      Object.hasOwn(customer ?? {}, 'assignments') ||
       Object.hasOwn(customer, 'sites') ||
       !hasValidCustomerEstablishments(customer)
   )
 ) {
   errors.push(
-    'GET /customers response examples must include valid counts and eager-loaded assignments/customer establishments while omitting sites.'
+    'GET /customers response examples must include valid counts and eager-loaded customer establishments while omitting sites.'
   )
 }
 
@@ -906,7 +793,7 @@ if (
       customer.sites_count < 0 ||
       !Array.isArray(customer?.sites) ||
       customer.sites.length !== customer.sites_count ||
-      !Array.isArray(customer?.assignments) ||
+      Object.hasOwn(customer ?? {}, 'assignments') ||
       !hasValidCustomerEstablishments(customer)
   )
 ) {
@@ -1563,43 +1450,6 @@ const siteInclude = paths['/sites/{site}']?.get?.parameters?.find(
 if (siteInclude) {
   errors.push('GET /sites/{site} must not expose include.')
 }
-const siteAssignmentRequestSchemas = [
-  paths['/sites/{site}/assignments']?.post?.requestBody?.content?.[
-    'application/json'
-  ]?.schema,
-  paths['/site-assignments/{siteAssignment}']?.patch?.requestBody?.content?.[
-    'application/json'
-  ]?.schema,
-]
-if (
-  siteAssignmentRequestSchemas.some((schema) =>
-    Object.hasOwn(schema?.properties ?? {}, 'is_primary')
-  ) ||
-  /is_primary/i.test(
-    paths['/site-assignments/{siteAssignment}']?.patch?.description ?? ''
-  )
-) {
-  errors.push('Site assignment requests must not advertise stale is_primary.')
-}
-for (const pathName of [
-  '/customers/{customer}/assignments',
-  '/sites/{site}/assignments',
-]) {
-  const role = paths[pathName]?.get?.parameters
-    ?.map(resolveParameter)
-    .find((parameter) => parameter?.name === 'role')
-  if (
-    role?.in !== 'query' ||
-    role.required !== false ||
-    role.schema?.type !== 'string' ||
-    role.schema.maxLength !== 100
-  ) {
-    errors.push(
-      'Customer and site assignment collection filters must expose the runtime role filter.'
-    )
-  }
-}
-
 const expectedCustomerEstablishmentRequired = [
   'id',
   'customer_id',
@@ -1880,8 +1730,6 @@ const rejectedTransactionalProjections =
   transactionalProjectionExamples.rejected ?? []
 if (
   transactionalCustomerEditRequiredRelationships.properties?.sites !== false ||
-  transactionalCustomerEditRequiredRelationships.properties?.assignments !==
-    false ||
   transactionalCustomerEditRequiredRelationships.properties?.sites_count !==
     false ||
   JSON.stringify(Object.keys(acceptedTransactionalProjection ?? {})) !==
@@ -1892,10 +1740,10 @@ if (
         (property) => property !== 'customer_establishments'
       )
     )
-  ) !== JSON.stringify(['sites', 'assignments', 'sites_count'])
+  ) !== JSON.stringify(['sites', 'sites_count'])
 ) {
   errors.push(
-    'The transactional customer edit committed response projection must require the complete relationship while rejecting sites, assignments, and sites_count.'
+    'The transactional customer edit committed response projection must require the complete relationship while rejecting sites and sites_count.'
   )
 }
 
@@ -2358,13 +2206,12 @@ if (
         'customer master data',
         'customer_establishments',
         'sites',
-        'assignments',
         'sites_count',
         'every other emitted field',
       ],
       put_precondition: 'conservative 412 is intentional',
     }) ||
-  !/strong ETag represents the entire actual .*200.* response representation.*any observable change to any emitted data member invalidates it.*customer master data.*customer_establishments.*sites.*assignments.*sites_count.*every other emitted field.*conservatively return .*412/is.test(
+  !/strong ETag represents the entire actual .*200.* response representation.*any observable change to any emitted data member invalidates it.*customer master data.*customer_establishments.*sites.*sites_count.*every other emitted field.*conservatively return .*412/is.test(
     customerGet?.description ?? ''
   ) ||
   !/strong entity tag for the entire actual .*200.* response representation.*every observable change to any emitted member invalidates it/is.test(

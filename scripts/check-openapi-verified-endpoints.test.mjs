@@ -239,7 +239,7 @@ test('rejects returning a BWR export operation or permission to the contract', (
   assert.match(result.stderr, /employees\.export is retired/)
 })
 
-test('validates BWR, work authorization and employment end examples', () => {
+test('validates staged personnel and invitation request examples', () => {
   const candidate = structuredClone(parsedContract)
   const media = (uri, type = 'application/json') =>
     candidate.paths[uri].post.requestBody.content[type].examples
@@ -325,6 +325,23 @@ test('validates BWR, work authorization and employment end examples', () => {
       },
     },
   }
+  const accept = media('/auth/invitations/{operationId}/accept')
+  accept.proofWithoutBirthDate = {
+    value: {
+      ...accept.newEmployeeLink.value,
+      employee_proof: { first_name: 'Erika', last_name: 'Musterfrau' },
+    },
+  }
+  const register = media('/auth/invitations/{operationId}/register')
+  register.assertedEmployee = {
+    value: {
+      ...register.newEmployeeLink.value,
+      employee_proof: {
+        ...register.newEmployeeLink.value.employee_proof,
+        employee_id: '550e8400-e29b-41d4-a716-446655440000',
+      },
+    },
+  }
 
   const directory = mkdtempSync(join(tmpdir(), 'personnel-examples-'))
   try {
@@ -358,6 +375,8 @@ test('validates BWR, work authorization and employment end examples', () => {
       'missingValidatedReceipt',
       'misplacedReportDate',
       'encodedOnboardingCopy',
+      'proofWithoutBirthDate',
+      'assertedEmployee',
     ]) {
       assert.ok(
         diagnostics.includes('examples/' + name + '/value'),
@@ -371,6 +390,9 @@ test('validates BWR, work authorization and employment end examples', () => {
       'workAuthorization',
       'firstDecision',
       'correction',
+      'employeeInvitation',
+      'ordinaryInvitation',
+      'newEmployeeLink',
     ]) {
       assert.ok(
         !diagnostics.includes('examples/' + name + '/value'),
@@ -578,6 +600,87 @@ test('rejects omission of public invitation proof consumption', () => {
   assert.ok(
     result.stderr.includes('POST /auth/invitations/{operationId}/register')
   )
+})
+
+test('declares write-only personal proof on both invitation acceptance paths', () => {
+  for (const action of ['accept', 'register']) {
+    const operation =
+      parsedContract.paths[`/auth/invitations/{operationId}/${action}`].post
+    const requestRef =
+      operation.requestBody.content['application/json'].schema.$ref
+    const request =
+      parsedContract.components.schemas[requestRef.split('/').at(-1)]
+    assert.equal(operation['x-activation-issue'], 'SecPal/api#3115')
+    assert.equal(request.additionalProperties, false)
+    assert.equal(request.required.includes('employee_proof'), false)
+    assert.deepEqual(request.properties.employee_proof, {
+      $ref: '#/components/schemas/EmployeeLinkProof',
+      writeOnly: true,
+    })
+  }
+  const proof = parsedContract.components.schemas.EmployeeLinkProof
+  assert.equal(proof.additionalProperties, false)
+  assert.deepEqual(proof.required, ['first_name', 'last_name', 'date_of_birth'])
+  assert.equal(proof.properties.date_of_birth.format, 'date')
+
+  const candidate = structuredClone(parsedContract)
+  candidate.components.schemas.EmployeeLinkProof.additionalProperties = true
+  candidate.components.schemas.AcceptInvitedIdentityRequest.required.push(
+    'employee_proof'
+  )
+  const result = runGuard(yaml.dump(candidate))
+  assert.equal(result.status, 1, result.stdout)
+  assert.match(result.stderr, /closed name and date-of-birth request schema/)
+  assert.match(
+    result.stderr,
+    /staged invitation request and Employee proof boundary/
+  )
+})
+
+test('retires legacy bootstrap and assignment routes, including renamed parameters', () => {
+  const retired = [
+    '/onboarding/validate-token',
+    '/onboarding/complete',
+    '/customers/{customerId}/assignments',
+    '/sites/{siteId}/assignments',
+    '/customer-assignments/{id}',
+    '/site-assignments/{id}',
+    '/me/customer-assignments',
+    '/me/site-assignments',
+  ]
+  for (const uri of retired) {
+    const candidate = structuredClone(parsedContract)
+    candidate.paths[uri] = { get: { operationId: 'restoreLegacyOperation' } }
+    const result = runGuard(yaml.dump(candidate))
+    assert.equal(result.status, 1, result.stdout)
+    assert.match(result.stderr, /retired assignment or onboarding bootstrap/)
+  }
+})
+
+test('requires no-store on personnel content and permits private', () => {
+  const header = parsedContract.components.headers.PersonnelEvidenceCacheControl
+  assert.equal(header.required, true)
+  const pattern = new RegExp(header.schema.pattern)
+  for (const value of ['no-store', 'no-store, private', 'private,no-store']) {
+    assert.match(value, pattern)
+  }
+  for (const value of [
+    'private',
+    'no-cache',
+    'no-store, public',
+    'no-store, max-age=3600',
+    'private, no-store, s-maxage=0',
+    'no-store-extra',
+    'no-store\n',
+  ]) {
+    assert.doesNotMatch(value, pattern)
+  }
+  const candidate = structuredClone(parsedContract)
+  candidate.components.headers.PersonnelEvidenceCacheControl.schema.pattern =
+    'no-store'
+  const result = runGuard(yaml.dump(candidate))
+  assert.equal(result.status, 1, result.stdout)
+  assert.match(result.stderr, /staged personnel content uncached/)
 })
 
 test('keeps personnel content, mutations and generic onboarding distinct', () => {

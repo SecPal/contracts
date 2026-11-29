@@ -441,7 +441,6 @@ test('defines one transactional customer edit aggregate contract', () => {
     ).filter(([, schema]) => schema === false),
     [
       ['sites', false],
-      ['assignments', false],
       ['sites_count', false],
     ]
   )
@@ -458,7 +457,7 @@ test('defines one transactional customer edit aggregate contract', () => {
         (property) => property !== 'customer_establishments'
       )
     ),
-    ['sites', 'assignments', 'sites_count']
+    ['sites', 'sites_count']
   )
   const getAuthorization =
     customerGet['x-aggregate-etag-authorization-examples']
@@ -476,7 +475,6 @@ test('defines one transactional customer edit aggregate contract', () => {
       'customer master data',
       'customer_establishments',
       'sites',
-      'assignments',
       'sites_count',
       'every other emitted field',
     ],
@@ -2390,13 +2388,10 @@ test('models every conditional customer and site resource field', () => {
     Customer: {
       sites_count: 'NonNegativeRelationshipCount',
       sites: 'CustomerSitesRelationship',
-      assignments: 'CustomerAssignmentsRelationship',
       customer_establishments: 'CustomerEstablishmentRelationship',
     },
     Site: {
       customer: 'SiteCustomerRelationship',
-      assignments: 'SiteAssignmentsRelationship',
-      assigned_users_count: 'NonNegativeRelationshipCount',
       cost_centers_count: 'NonNegativeRelationshipCount',
     },
   }
@@ -2439,153 +2434,22 @@ test('models every conditional customer and site resource field', () => {
   }
 })
 
-test('models embedded and dedicated assignment resources without stale fields', () => {
-  assert.deepEqual(schemas.CustomerAssignmentsRelationship.items, {
-    $ref: '#/components/schemas/EmbeddedCustomerAssignment',
-  })
-  assert.deepEqual(schemas.SiteAssignmentsRelationship.items, {
-    $ref: '#/components/schemas/EmbeddedSiteAssignment',
-  })
-
-  const expectedProperties = {
-    EmbeddedCustomerAssignment: [
-      'id',
-      'customer_id',
-      'user_id',
-      'role',
-      'valid_from',
-      'valid_until',
-      'notes',
-      'is_active',
-      'user',
-      'created_at',
-      'updated_at',
-    ],
-    EmbeddedSiteAssignment: [
-      'id',
-      'site_id',
-      'user_id',
-      'role',
-      'valid_from',
-      'valid_until',
-      'notes',
-      'is_active',
-      'user',
-      'created_at',
-      'updated_at',
-    ],
-    CustomerAssignment: [
-      'id',
-      'role',
-      'is_active',
-      'valid_from',
-      'valid_until',
-      'notes',
-      'user',
-      'customer',
-      'created_at',
-      'updated_at',
-    ],
-    SiteAssignment: [
-      'id',
-      'role',
-      'is_active',
-      'valid_from',
-      'valid_until',
-      'notes',
-      'user',
-      'site',
-      'created_at',
-      'updated_at',
-    ],
-  }
-
-  for (const [schemaName, properties] of Object.entries(expectedProperties)) {
-    assert.equal(schemas[schemaName].additionalProperties, false)
-    assert.deepEqual(Object.keys(schemas[schemaName].properties), properties)
-    assert.equal(schemas[schemaName].required.includes('is_active'), true)
-    assert.equal(
-      Object.hasOwn(schemas[schemaName].properties, 'is_primary'),
-      false
-    )
-  }
-
-  assert.deepEqual(Object.keys(schemas.AssignmentUser.properties), [
-    'id',
-    'name',
-    'email',
-  ])
-  assert.deepEqual(schemas.AssignmentUser.required, ['id', 'name', 'email'])
-  assert.match(
-    schemas.CustomerEstablishmentRelationship.description,
-    /`customer_establishments` relationship/
-  )
-
-  for (const schemaName of [
-    'EmbeddedCustomerAssignment',
-    'EmbeddedSiteAssignment',
-  ]) {
-    assert.deepEqual(schemas[schemaName].properties.user_id, {
-      type: ['string', 'null'],
-      format: 'uuid',
-      description:
-        'Assigned user identifier. Null when the user was deleted but assignment history is preserved.',
-    })
-    assert.equal(schemas[schemaName].required.includes('user_id'), true)
-    assert.equal(schemas[schemaName].required.includes('user'), true)
-  }
-
-  const siteAssignmentPost =
-    paths['/sites/{site}/assignments'].post.requestBody.content[
-      'application/json'
-    ].schema
-  const siteAssignmentPatch =
-    paths['/site-assignments/{siteAssignment}'].patch.requestBody.content[
-      'application/json'
-    ].schema
-  assert.equal(
-    Object.hasOwn(siteAssignmentPost.properties, 'is_primary'),
-    false
-  )
-  assert.equal(
-    Object.hasOwn(siteAssignmentPatch.properties, 'is_primary'),
-    false
-  )
-  assert.doesNotMatch(
-    paths['/site-assignments/{siteAssignment}'].patch.description,
-    /is_primary/i
-  )
-
-  for (const pathName of [
-    '/customers/{customer}/assignments',
-    '/sites/{site}/assignments',
-  ]) {
-    const role = paths[pathName].get.parameters.find(
-      (parameter) => parameter.name === 'role'
-    )
-    assert.deepEqual(role.schema, {
-      type: 'string',
-      maxLength: 100,
-    })
-  }
-})
-
 test('documents endpoint-specific customer and site relationship presence', () => {
   assert.match(
     paths['/customers'].get.description,
-    /eager loads.*assignments.*customer_establishments.*does not eager load.*sites/is
+    /eager loads.*sites_count.*customer_establishments.*does not eager load.*sites/is
   )
   assert.match(
     paths['/customers'].post.description,
-    /eager loads.*customer_establishments.*sites.*assignments.*count.*omitted/is
+    /eager loads.*customer_establishments.*sites.*count.*omitted/is
   )
   assert.match(
     paths['/customers/{customer}'].patch.description,
-    /eager loads.*customer_establishments.*sites.*assignments.*count.*omitted/is
+    /eager loads.*customer_establishments.*sites.*count.*omitted/is
   )
   assert.match(
     paths['/customers/{customer}/sites'].get.description,
-    /eager loads.*assignments.*customer.*counts.*omitted/is
+    /customer.*relationship.*counts.*omitted/is
   )
 
   const listExamples = Object.values(
@@ -2594,7 +2458,7 @@ test('documents endpoint-specific customer and site relationship presence', () =
   )
   for (const example of listExamples) {
     for (const customer of example.value.data) {
-      assert.ok(Array.isArray(customer.assignments))
+      assert.equal(Object.hasOwn(customer, 'assignments'), false)
       assert.ok(Array.isArray(customer.customer_establishments))
       assert.equal(Object.hasOwn(customer, 'sites'), false)
     }
@@ -2690,7 +2554,7 @@ test('keeps conditional customer fields reusable and documented', () => {
   })
   assert.match(
     paths['/customers/{customer}'].get.description,
-    /eager loads.*sites.*assignments.*customer_establishments/is
+    /eager loads.*sites.*customer_establishments/is
   )
 })
 
@@ -3244,30 +3108,20 @@ test('guard rejects weakened conditional count and relationship schemas', () => 
   assert.match(result.stderr, /CustomerEstablishmentRelationship/)
 })
 
-test('guard rejects assignment resource shapes that drift from runtime', () => {
+test('guard rejects restored legacy access assignment fields on Customer and Site', () => {
   const candidate = structuredClone(contract)
-  candidate.components.schemas.SiteAssignmentsRelationship.items = {
-    $ref: '#/components/schemas/SiteAssignment',
+  candidate.components.schemas.Customer.properties.assignments = {
+    type: 'array',
   }
-  candidate.components.schemas.EmbeddedCustomerAssignment.properties.user_id = {
-    type: 'string',
-    format: 'uuid',
-  }
-  candidate.components.schemas.SiteAssignment.required.push('is_primary')
-  candidate.components.schemas.SiteAssignment.properties.is_primary = {
-    type: 'boolean',
-  }
-  candidate.components.schemas.AssignmentUser.properties.created_at = {
-    $ref: '#/components/schemas/ApiTimestamp',
+  candidate.components.schemas.Site.properties.assigned_users_count = {
+    $ref: '#/components/schemas/NonNegativeRelationshipCount',
   }
 
   const result = runGuard(candidate)
 
   assert.notEqual(result.status, 0, result.stdout)
-  assert.match(result.stderr, /SiteAssignmentsRelationship/)
-  assert.match(result.stderr, /EmbeddedCustomerAssignment/)
-  assert.match(result.stderr, /SiteAssignment/)
-  assert.match(result.stderr, /AssignmentUser/)
+  assert.match(result.stderr, /Customer must inventory every field/)
+  assert.match(result.stderr, /Site must inventory every field/)
 })
 
 test('guard rejects customer endpoint presence and example drift', () => {
@@ -3278,7 +3132,6 @@ test('guard rejects customer endpoint presence and example drift', () => {
     candidate.paths['/customers'].get.responses['200'].content[
       'application/json'
     ].examples.withVisibleSitesCount.value.data[0]
-  delete listCustomer.assignments
   listCustomer.customer_establishments[0].customer_id =
     '550e8400-e29b-41d4-a716-446655440001'
   const detailCustomer =
@@ -3295,7 +3148,7 @@ test('guard rejects customer endpoint presence and example drift', () => {
   assert.match(result.stderr, /GET \/customers\/{customer} response examples/)
 })
 
-test('guard rejects restored unsupported site includes and assignment fields', () => {
+test('guard rejects restored unsupported site includes', () => {
   const candidate = structuredClone(contract)
   candidate.paths['/sites/{site}'].get.parameters.push({
     name: 'include',
@@ -3305,19 +3158,10 @@ test('guard rejects restored unsupported site includes and assignment fields', (
       enum: ['customer', 'assignments'],
     },
   })
-  candidate.paths['/sites/{site}/assignments'].post.requestBody.content[
-    'application/json'
-  ].schema.properties.is_primary = { type: 'boolean' }
-  candidate.paths['/sites/{site}/assignments'].get.parameters = candidate.paths[
-    '/sites/{site}/assignments'
-  ].get.parameters.filter((parameter) => parameter.name !== 'role')
-
   const result = runGuard(candidate)
 
   assert.notEqual(result.status, 0, result.stdout)
   assert.match(result.stderr, /GET \/sites\/{site} must not expose include/)
-  assert.match(result.stderr, /site assignment requests.*is_primary/i)
-  assert.match(result.stderr, /assignment collection filters/i)
 })
 
 test('guard rejects unapproved contact example domains', () => {
