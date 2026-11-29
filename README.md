@@ -14,6 +14,26 @@ security declarations. The API repository owns runtime behavior and
 enforcement. Reconcile discrepancies in the owning contract and implementation
 work. [OpenAPI specification](docs/openapi.yaml) · [API implementation](https://github.com/SecPal/api)
 
+## Personnel evidence cutover
+
+The target contract for purpose-bound personnel evidence, manual BWR
+observations and evidenced employment ends is marked with the activation
+issue in OpenAPI. The Contracts checks qualify the declarations and examples.
+SecPal/api#3115 owns route registration and integrated authorization evidence.
+[Activation issue](https://github.com/SecPal/api/issues/3115)
+
+At activation, clients replace the old Employee document routes with the
+separate metadata, content, download and authorized decision operations. They
+submit separately justified work-authorization copies through purpose-approved
+personnel evidence. Agreement self-service depends on a server-authorized
+release and an explicit linked-Employee grant. Update clients to remove
+caller-controlled document visibility and raw document deletion.
+
+Record manual BWR upload, the operator's destruction declaration and register
+status separately. The generic Employee update no longer records the BWR
+report date. The generic onboarding attachment endpoint is retired. Approved
+structured onboarding forms and review still have their own operations.
+
 ## Validate locally
 
 With Node.js 26 and npm:

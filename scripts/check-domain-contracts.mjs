@@ -223,7 +223,6 @@ function requireEmployeeSubresourceAuthorization({
   pathPrefixes,
   rules,
   schemaRules = [],
-  requiresClassification = false,
 }) {
   const coveredOperations = new Set()
   const effectiveScope = /effective (?:membership )?scope/i
@@ -241,8 +240,6 @@ function requireEmployeeSubresourceAuthorization({
       !description.includes(rule.permission) ||
       selfServiceMarker.test(description) !== rule.selfService ||
       (rule.selfService && !selfService.test(description)) ||
-      (requiresClassification &&
-        !/document classification/i.test(description)) ||
       rule.operation?.responses?.['403']?.$ref !== rule.forbiddenRef
     ) {
       errors.push(
@@ -1490,49 +1487,52 @@ requireEmployeeSubresourceAuthorization({
   ],
 })
 
-requireEmployeeSubresourceAuthorization({
-  familyLabel: 'employee document',
-  requiresClassification: true,
-  pathPrefixes: ['/employees/{employee}/documents'],
-  rules: [
-    {
-      label: 'list',
-      operation: paths['/employees/{employee}/documents']?.get,
-      permission: 'employee_document.read',
-      forbiddenRef: '#/components/responses/Forbidden',
-      selfService: true,
-    },
-    {
-      label: 'upload',
-      operation: paths['/employees/{employee}/documents']?.post,
-      permission: 'employee_document.write',
-      forbiddenRef: '#/components/responses/Forbidden',
-      selfService: false,
-    },
-    {
-      label: 'show',
-      operation: paths['/employees/{employee}/documents/{document}']?.get,
-      permission: 'employee_document.read',
-      forbiddenRef: '#/components/responses/Forbidden',
-      selfService: true,
-    },
-    {
-      label: 'delete',
-      operation: paths['/employees/{employee}/documents/{document}']?.delete,
-      permission: 'employee_document.write',
-      forbiddenRef: '#/components/responses/Forbidden',
-      selfService: false,
-    },
-    {
-      label: 'download',
-      operation:
-        paths['/employees/{employee}/documents/{document}/download']?.get,
-      permission: 'employee_document.read',
-      forbiddenRef: '#/components/responses/Forbidden',
-      selfService: true,
-    },
-  ],
-})
+const personnelEvidenceList =
+  paths['/employees/{employee}/personnel-evidence']?.get
+const personnelEvidenceCreate =
+  paths['/employees/{employee}/personnel-evidence']?.post
+const personnelEvidenceRead =
+  paths['/employees/{employee}/personnel-evidence/{evidence}/content']?.get
+const personnelEvidenceDownload =
+  paths['/employees/{employee}/personnel-evidence/{evidence}/download']?.get
+
+requireContractRules([
+  {
+    label: 'personnel evidence authorization for metadata',
+    text: personnelEvidenceList?.description,
+    patterns: [
+      /active membership/i,
+      /explicit permission/i,
+      /document classification/i,
+      /employee scope/i,
+      /released agreements.*linked employee.*explicit own-metadata grant/i,
+      /excludes identifiers, counts/i,
+      /no customer access/i,
+    ],
+  },
+  {
+    label: 'personnel evidence authorization for collection',
+    text: personnelEvidenceCreate?.description,
+    patterns: [
+      /explicit permission.*document classification.*employee scope/i,
+      /tenant-wide authority.*retention purposes/i,
+      /ambiguous applicability prevents collection/i,
+    ],
+    forbiddenPatterns: [/visible_to_employee/i],
+  },
+  ...[
+    ['read', personnelEvidenceRead],
+    ['download', personnelEvidenceDownload],
+  ].map(([action, operation]) => ({
+    label: 'personnel evidence authorization for ' + action,
+    text: operation?.description,
+    patterns: [
+      /explicit permission.*document classification.*employee scope/i,
+      new RegExp('explicit own-' + action + ' grant', 'i'),
+      /processing restriction.*recovery quarantine deny ordinary access/i,
+    ],
+  })),
+])
 
 requireContractRules([
   {

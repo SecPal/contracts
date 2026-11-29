@@ -30,6 +30,8 @@ info:
 
     ## API Policies
 
+    - Operations marked with `x-activation-issue: SecPal/api#3115` define the target cutover contract. Runtime verification belongs to that API delivery.
+
     - Response timestamps: unless a response field explicitly documents an approved exception, timestamps serialize as RFC 3339 / ISO 8601 UTC strings with a literal trailing `Z` and whole-second precision (`YYYY-MM-DDTHH:MM:SSZ`). Fractional seconds, including milliseconds, are not emitted.
     - Timestamp exceptions: a response field may only emit a non-UTC offset or fractional seconds when that individual field schema explicitly opts out of the canonical UTC-second format and ships a matching example.
     - Pagination: offset-based (page/per_page) for most endpoints, cursor-based for large datasets
@@ -95,11 +97,7 @@ tags:
     description: >-
       Public bootstrap and authenticated onboarding workflow endpoints used by the pre-contract employee
       dossier flow, HR review actions, and onboarding confirmation. Portal steps follow tenant-scoped
-      form templates managed via the onboarding template endpoints. Attachment uploads classify files
-      with `document_type` as contract materials, identity documents, or banking verification
-      (`contract`, `id_document`, `banking_details`). Identity-document uploads additionally require
-      `document_subtype` so clients can distinguish combined identity files, split identity uploads,
-      proof-of-residence evidence, and split residence permits.
+      form templates managed via the onboarding template endpoints. Purpose-authorized document intake is separate from these structured forms.
   - name: Android Distribution
     description: >-
       Channel-aware release metadata for SecPal's single-app Android distribution model.
@@ -1530,151 +1528,6 @@ components:
           format: email
           example: 'max.mustermann@secpal.app'
 
-    EmployeeDocumentType:
-      type: string
-      description: Document category (validated by `UploadEmployeeDocumentRequest`).
-      enum:
-        - contract
-        - id_copy
-        - criminal_record
-        - qualification
-        - reference
-        - health_certificate
-        - work_permit
-        - other
-
-    EmployeeDocumentStatus:
-      type: string
-      description: Lifecycle status derived from expiry and policy (persisted on the model).
-      enum:
-        - valid
-        - expiring_soon
-        - expired
-
-    EmployeeDocumentResource:
-      type: object
-      additionalProperties: false
-      description: |
-        Employee document metadata (`EmployeeDocumentResource`). Responses never include raw storage paths (`file_path` is omitted).
-
-        `download_url` is an absolute URL to `GET /employees/{employee}/documents/{document}/download` for this record.
-      required:
-        - id
-        - employee_id
-        - uploaded_by
-        - title
-        - document_type
-        - file_name
-        - mime_type
-        - file_size
-        - download_url
-        - status
-        - visible_to_employee
-        - created_at
-        - updated_at
-      properties:
-        id:
-          type: string
-          format: uuid
-        employee_id:
-          type: string
-          format: uuid
-        uploaded_by:
-          type: string
-          format: uuid
-          description: UUID of the uploading user (`users.id`).
-        title:
-          type: string
-          maxLength: 255
-        description:
-          type: [string, 'null']
-          maxLength: 1000
-        document_type:
-          $ref: '#/components/schemas/EmployeeDocumentType'
-        file_name:
-          type: string
-          description: Sanitized original filename suitable for display and download headers.
-        mime_type:
-          type: string
-          description: Stored MIME type (allowed uploads are PDF, JPEG, or PNG).
-        file_size:
-          type: integer
-          description: Size in bytes.
-        download_url:
-          type: string
-          format: uri
-          description: Authorized download endpoint for the document content. The URL alone grants no access.
-        expiry_date:
-          type: [string, 'null']
-          format: date
-          description: Optional calendar expiry date (YYYY-MM-DD), when set.
-        status:
-          $ref: '#/components/schemas/EmployeeDocumentStatus'
-        visible_to_employee:
-          type: boolean
-          description: Self-service visibility flag. Each operation still requires explicit permission, active membership scope and authorization for the document classification.
-        uploader:
-          $ref: '#/components/schemas/EmployeeUserSummary'
-          description: Present when the `uploader` relationship is loaded (list, show, and create responses load it).
-        created_at:
-          $ref: '#/components/schemas/ApiTimestamp'
-        updated_at:
-          $ref: '#/components/schemas/ApiTimestamp'
-
-    EmployeeDocumentCollectionResponse:
-      type: object
-      required:
-        - data
-      properties:
-        data:
-          type: array
-          items:
-            $ref: '#/components/schemas/EmployeeDocumentResource'
-
-    EmployeeDocumentSingleResponse:
-      type: object
-      required:
-        - data
-      properties:
-        data:
-          $ref: '#/components/schemas/EmployeeDocumentResource'
-
-    UploadEmployeeDocumentRequest:
-      type: object
-      description: |
-        Multipart fields for `POST /employees/{employee}/documents` (matches `UploadEmployeeDocumentRequest`).
-
-        **File rules:** required; max **10240 KiB (10 MiB)**; extensions **pdf, jpg, jpeg, png**; MIME types **application/pdf, image/jpeg, image/png** (`mimes` + `mimetypes` validation).
-
-        **Fields:** `title` and `document_type` are required. `visible_to_employee` is required (boolean).
-
-        **`description` and `expiry_date`:** Laravel `nullable`. This operation uses **`multipart/form-data` text parts** (see operation `encoding`); there is **no** documented JSON-typed null part. To leave values unset, **omit** those parts (recommended). Do **not** send the literal ASCII token `null` as the part body expecting JSON null semantics—it is a string and may fail `date` validation for `expiry_date`. The OpenAPI union `type: [string, 'null']` models the **validated PHP value** and matches **JSON** responses on `EmployeeDocumentResource`, not a multipart null literal. When `expiry_date` is sent as a non-empty text part, it must be strictly **after** today (`after:today`).
-      required:
-        - file
-        - title
-        - document_type
-        - visible_to_employee
-      properties:
-        file:
-          type: string
-          format: binary
-          description: Binary upload (PDF or image).
-        title:
-          type: string
-          maxLength: 255
-        description:
-          type: [string, 'null']
-          maxLength: 1000
-          description: Optional text part; omit the multipart field when unset (`nullable`, `string`, `max:1000` when present).
-        document_type:
-          $ref: '#/components/schemas/EmployeeDocumentType'
-        expiry_date:
-          type: [string, 'null']
-          format: date
-          description: Optional `YYYY-MM-DD` text part; omit the multipart field when unset (`nullable`). When present, must be strictly after the current calendar day (`after:today`).
-        visible_to_employee:
-          type: boolean
-
     QualificationCategory:
       type: string
       enum:
@@ -1836,8 +1689,7 @@ components:
       description: |
         Pivot row returned by `EmployeeQualificationResource`.
 
-        Responses never include an internal certificate storage path, consistent with
-        `EmployeeDocumentResource` omitting `file_path`. Certificate file upload and download are not yet part of this contract surface.
+        Responses never include an internal certificate storage path. Certificate content remains behind the separate authorized personnel-evidence boundary.
 
         `qualification` is included when that relation is eager-loaded (list, show, create, and update responses load it where applicable).
         `employee` is included when loaded (list and show paths); create/update responses may omit it when not loaded.
@@ -3628,10 +3480,6 @@ components:
         date_of_birth:
           type: [string, 'null']
           format: date
-        bwr_submission_date:
-          type: [string, 'null']
-          format: date
-          description: Date the employee was reported manually to the Bewacherregister. The status is updated separately.
         gender:
           type: [string, 'null']
           enum: [male, female, diverse]
@@ -3738,33 +3586,6 @@ components:
         criminal_record_check_date:
           type: [string, 'null']
           format: date
-    EmployeeBwrStatusUpdateRequest:
-      type: object
-      additionalProperties: false
-      required:
-        - status
-      properties:
-        status:
-          type: string
-          enum: [pending, active, suspended, revoked]
-        bwr_id:
-          type: [string, 'null']
-          pattern: '^[0-9]{7}$'
-          description: Unique seven-digit Bewacher-ID as a string, preserving leading zeroes. Required for active status when the employee has no existing ID.
-        notes:
-          type: [string, 'null']
-          maxLength: 1000
-          description: Authority result or other BWR notes. Omission preserves the notes and null clears them.
-      if:
-        properties:
-          status:
-            const: pending
-      then:
-        additionalProperties: true
-        properties:
-          bwr_id:
-            type: 'null'
-
     EmployeeResponse:
       type: object
       required:
@@ -3883,7 +3704,6 @@ components:
         - bwr_status
         - bwr_registered_at
         - bwr_submission_date
-        - bwr_notes
         - gender
         - birth_name
         - previous_names
@@ -3895,7 +3715,6 @@ components:
         - intended_activities
         - id_document_type
         - id_document_expiry
-        - id_document_copy_deleted_at
         - status
         - health_insurance_type
         - health_insurance_provider
@@ -3906,7 +3725,6 @@ components:
         - work_permit_type
         - work_permit_expiry
         - work_permit_issued_by
-        - work_permit_copy_deleted_at
         - firearms_license_expiry
         - firearms_license_issued_by
         - first_aid_cert_date
@@ -3982,8 +3800,8 @@ components:
         bwr_submission_date:
           type: [string, 'null']
           format: date
-        bwr_notes:
-          type: [string, 'null']
+          readOnly: true
+          description: Local reporting date derived from the authorized external-upload observation.
         gender:
           type: [string, 'null']
           enum: [male, female, diverse]
@@ -4039,9 +3857,6 @@ components:
           type: [string, 'null']
           format: date
           description: Identity-document expiry date, when recorded.
-        id_document_copy_deleted_at:
-          $ref: '#/components/schemas/NullableApiTimestamp'
-          description: Timestamp at which the retained identity-document copy was deleted.
         tax_id:
           type: [string, 'null']
           description: Decrypted. Omitted unless the caller has `employees.read_sensitive`.
@@ -4089,9 +3904,6 @@ components:
           type: [string, 'null']
           maxLength: 255
           description: Issuing authority for the work permit.
-        work_permit_copy_deleted_at:
-          $ref: '#/components/schemas/NullableApiTimestamp'
-          description: Timestamp at which the retained work-permit copy was deleted.
         firearms_license_number:
           type: [string, 'null']
           description: Omitted unless the caller has `employees.read_sensitive`.
@@ -4193,11 +4005,6 @@ components:
           description: Omitted when the `employeeQualifications` relation is not loaded; present, possibly empty, when loaded.
           items:
             $ref: '#/components/schemas/EmployeeQualificationResource'
-        documents:
-          type: array
-          description: Omitted when the `documents` relation is not loaded; present, possibly empty, when loaded.
-          items:
-            $ref: '#/components/schemas/EmployeeDocumentResource'
         created_at:
           $ref: '#/components/schemas/ApiTimestamp'
         updated_at:
@@ -4479,9 +4286,24 @@ components:
     OnboardingSubmissionFormData:
       type: object
       description: >-
-        Submission data conforming to the template's `form_schema`.
+        Structured submission data conforming to the active server-owned
+        template's `form_schema`. The server permits only authorized template
+        fields and validated values. File bytes, encoded copies, screenshots
+        and generic attachments are outside the form contract.
         For the system `tax_identification_number` template, `form_schema` requires
         `tax_id` and `social_security_number`.
+      propertyNames:
+        not:
+          enum:
+            [
+              file,
+              files,
+              attachment,
+              attachments,
+              screenshot,
+              id_document_copy,
+              bwr_upload_copy,
+            ]
       additionalProperties: true
 
     OnboardingFormSubmission:
@@ -4614,7 +4436,7 @@ components:
           type: string
           maxLength: 1000
           description: Free-text reason returned to the employee when changes are requested.
-          example: 'Please re-upload a clearer scan of your ID document.'
+          example: 'Please confirm the required address fields.'
 
     OnboardingCompletionStatusResponse:
       type: object
@@ -4724,97 +4546,6 @@ components:
       properties:
         data:
           $ref: '#/components/schemas/OnboardingFormSubmission'
-
-    OnboardingSubmissionUploadDocumentType:
-      type: string
-      description: >
-        Onboarding dossier attachment category (matches the portal "Document Type" control):
-        `contract` — employment contract or related agreement materials;
-        `id_document` — identity document for verification;
-        `banking_details` — banking verification (e.g. account confirmation).
-      enum:
-        - contract
-        - id_document
-        - banking_details
-
-    OnboardingSubmissionUploadDocumentSubtype:
-      type: string
-      description: >
-        Sub-classification for `id_document` uploads. Use `identity_document` for a single combined
-        identity file, `identity_document_front` / `identity_document_back` for split identity uploads,
-        `proof_of_residence` for residency-address evidence, and `residence_permit_front` /
-        `residence_permit_back` for split residence permit uploads.
-      enum:
-        - identity_document
-        - identity_document_front
-        - identity_document_back
-        - proof_of_residence
-        - residence_permit_front
-        - residence_permit_back
-
-    UploadOnboardingSubmissionFileRequest:
-      type: object
-      required:
-        - file
-        - document_type
-      properties:
-        file:
-          type: string
-          format: binary
-          description: Binary attachment payload for the onboarding dossier.
-        idempotency_key:
-          type: string
-          minLength: 32
-          maxLength: 64
-          pattern: '^[A-Za-z0-9_-]+$'
-          description: |
-            Optional opaque retry key generated once per logical upload. Reuse the same key only when
-            retrying the identical submission, file bytes, sanitized filename, `document_type`, and
-            `document_subtype`. Keys are scoped to the authenticated tenant. An exact retry returns the
-            existing, non-deleted attachment. After an attachment is deleted, its key remains reserved;
-            reusing a reserved key or using a key for any different upload returns `409 Conflict`.
-          example: 7G2zJ6mJdQn4xYK8fVk2wU9cR3pL5sTa
-        document_type:
-          $ref: '#/components/schemas/OnboardingSubmissionUploadDocumentType'
-        document_subtype:
-          description: Required when `document_type` is `id_document`.
-          anyOf:
-            - $ref: '#/components/schemas/OnboardingSubmissionUploadDocumentSubtype'
-            - type: 'null'
-      allOf:
-        - if:
-            properties:
-              document_type:
-                const: id_document
-            required:
-              - document_type
-          then:
-            properties:
-              document_subtype:
-                $ref: '#/components/schemas/OnboardingSubmissionUploadDocumentSubtype'
-            required:
-              - document_subtype
-
-    OnboardingSubmissionFileUpload:
-      type: object
-      required:
-        - id
-        - filename
-      properties:
-        id:
-          type: string
-          format: uuid
-        filename:
-          type: string
-          description: Persisted original filename returned after a successful upload.
-
-    OnboardingSubmissionFileUploadResponse:
-      type: object
-      required:
-        - data
-      properties:
-        data:
-          $ref: '#/components/schemas/OnboardingSubmissionFileUpload'
 
     OnboardingConfirmationRequest:
       type: object
@@ -6115,62 +5846,542 @@ components:
           $ref: '#/components/schemas/NullableApiTimestamp'
 
     PersonnelEvidence:
-      description: >
-        Authorized personnel-evidence metadata. Each read, download and
-        mutation requires explicit permission, applicable membership scope and
-        permission for the document classification. A retained metadata record
-        does not guarantee available content. Category retention and holds
-        may prohibit removal of the content.
+      type: object
+      additionalProperties: false
+      description: >-
+        Classification-authorized metadata for the Employee in the request path.
+        An identifier, title or filename is visible only after the same current
+        scope and processing checks used for the metadata collection. Minimized
+        values can be null. Content access requires its own permission.
+      required: [id, classification, title, file_name]
+      properties:
+        id:
+          $ref: '#/components/schemas/TenantResourceId'
+        classification:
+          $ref: '#/components/schemas/PersonnelDocumentClassification'
+        title:
+          type: [string, 'null']
+        file_name:
+          type: [string, 'null']
+
+    PersonnelDocumentClassification:
+      type: string
+      enum:
+        - agreement
+        - qualification
+        - identity
+        - work_authorization
+        - termination
+        - dispute
+        - banking
+        - tax
+        - health
+        - criminal_records
+        - onboarding
+      description: >-
+        The action requires an explicit permission for this document classification
+        in the active membership and applicable Employee scope. A classification
+        does not establish a lawful purpose. Manual BWR upload evidence has its
+        own non-document contract.
+        Permission names use personnel_evidence.{classification}.{action}.
+        Actions are metadata, read, download, create, correct, observe, approve,
+        retention, hold and destroy. Retention, hold and destroy require Tenant
+        scope. Released agreement self-service uses the separate
+        personnel_evidence.agreement.own.{metadata,read,download} permissions and
+        linked_employee scope.
+
+    PersonnelReference:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id:
+          $ref: '#/components/schemas/TenantResourceId'
+
+    PersonnelEvidenceWrite:
+      type: object
+      additionalProperties: false
+      description: >-
+        Create an exact encrypted document version for independently applicable,
+        reviewed purposes. A work-authorization copy uses work_authorization and
+        its own applicability evidence. It does not serve as a BWR upload copy.
+        Permissions and self-service release are determined by the server.
+      required: [classification, title, file, approvals]
+      properties:
+        classification:
+          $ref: '#/components/schemas/PersonnelDocumentClassification'
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+        file:
+          type: string
+          format: binary
+          description: PDF, JPEG or PNG verified by content and filename, at most 10 MiB.
+        approvals:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/PersonnelPurposeApproval'
+      allOf:
+        - if:
+            unevaluatedProperties: true
+            properties:
+              classification:
+                const: qualification
+          then:
+            unevaluatedProperties: true
+            properties:
+              approvals:
+                items:
+                  unevaluatedProperties: true
+                  properties:
+                    rule:
+                      enum:
+                        [
+                          guard_employment_end,
+                          guard_contract_end,
+                          guard_record_created,
+                          reviewed_purpose,
+                        ]
+        - if:
+            unevaluatedProperties: true
+            properties:
+              classification:
+                const: work_authorization
+          then:
+            unevaluatedProperties: true
+            properties:
+              approvals:
+                items:
+                  unevaluatedProperties: true
+                  properties:
+                    rule:
+                      enum: [work_authorization_copy, reviewed_purpose]
+        - if:
+            unevaluatedProperties: true
+            properties:
+              classification:
+                enum: [agreement, termination]
+          then:
+            unevaluatedProperties: true
+            properties:
+              approvals:
+                items:
+                  unevaluatedProperties: true
+                  properties:
+                    rule:
+                      enum:
+                        [
+                          claim_defense_review,
+                          redundant_material,
+                          reviewed_purpose,
+                        ]
+        - if:
+            unevaluatedProperties: true
+            properties:
+              classification:
+                const: dispute
+          then:
+            unevaluatedProperties: true
+            properties:
+              approvals:
+                items:
+                  unevaluatedProperties: true
+                  properties:
+                    rule:
+                      enum: [claim_defense_review, reviewed_purpose]
+        - if:
+            unevaluatedProperties: true
+            properties:
+              classification:
+                const: onboarding
+          then:
+            unevaluatedProperties: true
+            properties:
+              approvals:
+                items:
+                  unevaluatedProperties: true
+                  properties:
+                    rule:
+                      enum: [redundant_material, reviewed_purpose]
+        - if:
+            unevaluatedProperties: true
+            properties:
+              classification:
+                enum: [identity, banking, tax, health, criminal_records]
+          then:
+            unevaluatedProperties: true
+            properties:
+              approvals:
+                items:
+                  unevaluatedProperties: true
+                  properties:
+                    rule:
+                      const: reviewed_purpose
+
+    PersonnelPurposeApproval:
+      type: object
+      additionalProperties: false
+      description: >-
+        Reviewed applicability for one retention purpose, with provenance and a
+        bounded review date. The review instant must be in the future and the
+        source-review date cannot be in the future. The server verifies the
+        referenced Employee and employment period within the active Tenant.
+        The claimed legal basis alone cannot authorize collection.
+      required:
+        - rule
+        - rule_version
+        - legal_basis
+        - applicability_reference
+        - source_reviewed_on
+        - review_due_at
+      properties:
+        rule:
+          $ref: '#/components/schemas/PersonnelRetentionRule'
+        rule_version:
+          type: string
+          minLength: 1
+          maxLength: 80
+        legal_basis:
+          type: string
+          minLength: 1
+          maxLength: 128
+        applicability_reference:
+          $ref: '#/components/schemas/TenantResourceId'
+        source_reviewed_on:
+          type: string
+          format: date
+        review_due_at:
+          $ref: '#/components/schemas/ApiTimestamp'
+        specific_authority_reference:
+          $ref: '#/components/schemas/TenantResourceId'
+        employment_period_id:
+          $ref: '#/components/schemas/TenantResourceId'
+      allOf:
+        - if:
+            unevaluatedProperties: true
+            properties:
+              rule:
+                const: reviewed_purpose
+          then:
+            unevaluatedProperties: true
+            required: [specific_authority_reference]
+            properties:
+              specific_authority_reference:
+                $ref: '#/components/schemas/TenantResourceId'
+          else:
+            unevaluatedProperties: true
+            properties:
+              rule_version:
+                const: de-2026-11-29.v1
+        - if:
+            unevaluatedProperties: true
+            properties:
+              rule:
+                enum:
+                  [
+                    guard_employment_end,
+                    work_authorization_copy,
+                    claim_defense_review,
+                  ]
+          then:
+            unevaluatedProperties: true
+            required: [employment_period_id]
+            properties:
+              employment_period_id:
+                $ref: '#/components/schemas/TenantResourceId'
+          else:
+            unevaluatedProperties: true
+            properties:
+              employment_period_id: false
+
+    PersonnelRetentionRule:
+      type: string
+      enum:
+        - guard_employment_end
+        - guard_contract_end
+        - guard_record_created
+        - work_authorization_copy
+        - claim_defense_review
+        - redundant_material
+        - reviewed_purpose
+      description: >-
+        Applicable source-bound rule. Guard employment end, contract end and
+        record creation have distinct triggering evidence. Work authorization uses
+        the applicable employment period. The claim-defense review target is a
+        product review date, not a blanket legal retention obligation. Independently
+        reviewed purposes require specific authority.
+
+    PersonnelBwrEvidenceWrite:
+      description: >-
+        Record exactly one manual action. Actor and recording time come from the
+        authenticated server context. The declaration records the operator's
+        statement about the external copy. It is not technical proof of destruction.
       oneOf:
-        - $ref: '#/components/schemas/PersonnelDocumentEvidence'
-        - $ref: '#/components/schemas/PersonnelTerminationEvidence'
+        - $ref: '#/components/schemas/PersonnelBwrUploadCompleted'
+        - $ref: '#/components/schemas/PersonnelBwrCopyDestructionDeclared'
+        - $ref: '#/components/schemas/PersonnelBwrRegistrationObservation'
 
-    PersonnelDocumentEvidence:
+    PersonnelBwrUploadCompleted:
       type: object
       additionalProperties: false
-      required: [id, employee_id, kind, recorded_at]
+      required: [kind, reference, observed_at]
       properties:
-        id:
-          $ref: '#/components/schemas/TenantResourceId'
-        employee_id:
-          $ref: '#/components/schemas/TenantResourceId'
         kind:
-          type: string
-          enum: [agreement, amendment, onboarding]
-        recorded_at:
+          const: upload_completed
+        reference:
+          $ref: '#/components/schemas/TenantResourceId'
+        observed_at:
           $ref: '#/components/schemas/ApiTimestamp'
 
-    PersonnelTerminationEvidence:
+    PersonnelBwrCopyDestructionDeclared:
       type: object
       additionalProperties: false
-      description: >
-        Independent termination evidence. The actual employment end requires
-        its own validated basis. A draft, signature, dispatch, receipt or
-        elapsed notice period alone does not establish that end.
-      required: [id, employee_id, kind, recorded_at, termination_milestone]
+      required: [kind, reference, observed_at, upload_id]
       properties:
-        id:
-          $ref: '#/components/schemas/TenantResourceId'
-        employee_id:
-          $ref: '#/components/schemas/TenantResourceId'
         kind:
-          const: termination
-          type: string
-        recorded_at:
+          const: copy_destruction_declared
+        reference:
+          $ref: '#/components/schemas/TenantResourceId'
+        observed_at:
           $ref: '#/components/schemas/ApiTimestamp'
-        termination_milestone:
+        upload_id:
+          $ref: '#/components/schemas/TenantResourceId'
+
+    PersonnelBwrRegistrationObservation:
+      type: object
+      additionalProperties: false
+      required: [kind, reference, observed_at, upload_id, registration_state]
+      properties:
+        kind:
+          const: registration_state
+        reference:
+          $ref: '#/components/schemas/TenantResourceId'
+        observed_at:
+          $ref: '#/components/schemas/ApiTimestamp'
+        upload_id:
+          $ref: '#/components/schemas/TenantResourceId'
+        registration_state:
+          type: string
+          enum: [pending, active, suspended, revoked]
+        bwr_id:
+          type: string
+          pattern: '^[0-9]{7}$'
+          description: Required for active when no valid identifier is already recorded.
+      if:
+        unevaluatedProperties: true
+        properties:
+          registration_state:
+            const: pending
+      then:
+        unevaluatedProperties: true
+        properties:
+          bwr_id: false
+
+    PersonnelEvidenceObservation:
+      type: object
+      additionalProperties: false
+      description: Record a milestone as evidence. No individual milestone establishes an employment end.
+      required: [observation, reference, observed_at]
+      properties:
+        observation:
           type: string
           enum:
             [
               draft,
-              approved,
-              printed,
-              signed,
-              dispatched,
-              received,
-              notice_expired,
-              employment_ended,
+              approval,
+              print,
+              signature,
+              dispatch,
+              receipt,
+              notice_expiry,
             ]
+        reference:
+          $ref: '#/components/schemas/TenantResourceId'
+        observed_at:
+          $ref: '#/components/schemas/ApiTimestamp'
+        signature_form:
+          type: string
+          enum: [original_writing, electronic, unverified]
+      if:
+        unevaluatedProperties: true
+        properties:
+          observation:
+            const: signature
+      then:
+        unevaluatedProperties: true
+        required: [signature_form]
+        properties:
+          signature_form:
+            type: string
+      else:
+        unevaluatedProperties: true
+        properties:
+          signature_form: false
+
+    PersonnelEvidenceHold:
+      type: object
+      additionalProperties: false
+      required: [authority, authority_reference, reason, review_due_at]
+      properties:
+        authority:
+          type: string
+          enum: [claim, dispute, regulatory_requirement, processing_restriction]
+        authority_reference:
+          $ref: '#/components/schemas/TenantResourceId'
+        reason:
+          $ref: '#/components/schemas/PersonnelEvidenceReason'
+        review_due_at:
+          $ref: '#/components/schemas/ApiTimestamp'
+
+    PersonnelEvidenceReason:
+      type: string
+      minLength: 1
+      maxLength: 1000
+      writeOnly: true
+
+    PersonnelEvidenceHoldRelease:
+      type: object
+      additionalProperties: false
+      required: [release_reference]
+      properties:
+        release_reference:
+          $ref: '#/components/schemas/TenantResourceId'
+
+    PersonnelEvidenceReviewReference:
+      type: object
+      additionalProperties: false
+      required: [review_reference]
+      properties:
+        review_reference:
+          $ref: '#/components/schemas/TenantResourceId'
+
+    PersonnelPurposeDecision:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action, event_reference]
+          properties:
+            action:
+              const: record_event
+            event_reference:
+              $ref: '#/components/schemas/TenantResourceId'
+            verified_at:
+              $ref: '#/components/schemas/ApiTimestamp'
+        - type: object
+          additionalProperties: false
+          required: [action, review_reference, review_due_at]
+          properties:
+            action:
+              const: renew_review
+            review_reference:
+              $ref: '#/components/schemas/TenantResourceId'
+            review_due_at:
+              $ref: '#/components/schemas/ApiTimestamp'
+        - type: object
+          additionalProperties: false
+          required: [action, review_reference]
+          properties:
+            action:
+              enum: [close, minimize]
+            review_reference:
+              $ref: '#/components/schemas/TenantResourceId'
+        - type: object
+          additionalProperties: false
+          required: [action, end_approval_id, review_reference, review_due_at]
+          properties:
+            action:
+              const: review_corrected_end
+            end_approval_id:
+              $ref: '#/components/schemas/TenantResourceId'
+            review_reference:
+              $ref: '#/components/schemas/TenantResourceId'
+            review_due_at:
+              $ref: '#/components/schemas/ApiTimestamp'
+
+    PersonnelEmploymentEndBasis:
+      type: string
+      enum:
+        - ordinary_termination
+        - extraordinary_termination
+        - mutual_agreement
+        - fixed_term_expiry
+        - court_decision_or_settlement
+
+    PersonnelEmploymentEndBoundary:
+      type: object
+      additionalProperties: false
+      required: [basis, evidence_id, authority_reference, effective_at]
+      properties:
+        basis:
+          $ref: '#/components/schemas/PersonnelEmploymentEndBasis'
+        evidence_id:
+          $ref: '#/components/schemas/TenantResourceId'
+        authority_reference:
+          $ref: '#/components/schemas/TenantResourceId'
+        effective_at:
+          $ref: '#/components/schemas/ApiTimestamp'
+
+    PersonnelEmploymentEndDecision:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          basis,
+          evidence_id,
+          authority_reference,
+          reason,
+          effective_at,
+          boundary_id,
+        ]
+      properties:
+        basis:
+          $ref: '#/components/schemas/PersonnelEmploymentEndBasis'
+        evidence_id:
+          $ref: '#/components/schemas/TenantResourceId'
+        authority_reference:
+          $ref: '#/components/schemas/TenantResourceId'
+        reason:
+          $ref: '#/components/schemas/PersonnelEvidenceReason'
+        effective_at:
+          $ref: '#/components/schemas/ApiTimestamp'
+        boundary_id:
+          $ref: '#/components/schemas/TenantResourceId'
+        observations:
+          type: array
+          maxItems: 30
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/TenantResourceId'
+        replaces_approval_id:
+          $ref: '#/components/schemas/TenantResourceId'
+        coverage_establishment_id:
+          $ref: '#/components/schemas/TenantResourceId'
+          description: Required when the corrected effective end extends the covered interval.
+      allOf:
+        - if:
+            unevaluatedProperties: true
+            properties:
+              basis:
+                enum: [ordinary_termination, extraordinary_termination]
+          then:
+            unevaluatedProperties: true
+            required: [observations]
+            properties:
+              observations:
+                minItems: 2
+        - if:
+            unevaluatedProperties: true
+            properties:
+              basis:
+                const: mutual_agreement
+          then:
+            unevaluatedProperties: true
+            required: [observations]
+            properties:
+              observations:
+                minItems: 1
 
     PersonnelConflict:
       type: object
@@ -8038,6 +8249,31 @@ components:
       schema:
         $ref: '#/components/schemas/TenantResourceId'
 
+    PersonnelEvidenceId:
+      name: evidence
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/TenantResourceId'
+    PersonnelHoldId:
+      name: hold
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/TenantResourceId'
+    PersonnelPurposeId:
+      name: purpose
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/TenantResourceId'
+    PersonnelPeriodId:
+      name: period
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/TenantResourceId'
+
     PersonnelEffectiveAt:
       name: effective_at
       in: query
@@ -8103,6 +8339,31 @@ components:
         format: uuid
 
   responses:
+    PersonnelEvidenceUnavailable:
+      description: The action or target is unavailable in the current context. Missing, unauthorized and blocked evidence share the same response.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SimpleMessageResponse'
+          example:
+            message: Personnel evidence is unavailable.
+    PersonnelEvidenceConflict:
+      description: The authorized change conflicts with applicable evidence or lifecycle requirements. The response excludes internal references, state and reasons.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SimpleMessageResponse'
+          example:
+            message: The requested personnel evidence change is unavailable.
+    PersonnelEvidenceCsrf:
+      description: Browser session request requires a valid CSRF token.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SimpleMessageResponse'
+          example:
+            message: CSRF token mismatch.
+
     PersonnelTemporalConflict:
       description: The bounded change conflicts with existing authorized effective history.
       content:
@@ -8552,39 +8813,6 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ValidationProblem'
-
-    OnboardingUploadMissingDocumentSubtype:
-      description: Validation Error - Invalid onboarding upload request
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ValidationProblem'
-          examples:
-            missingDocumentSubtype:
-              summary: '`document_subtype` is required for identity-document uploads'
-              value:
-                message: 'The given data was invalid.'
-                errors:
-                  document_subtype:
-                    - 'The document subtype field is required when document type is id_document.'
-            invalidIdempotencyKey:
-              summary: '`idempotency_key` does not meet the bounded key contract'
-              value:
-                message: 'The given data was invalid.'
-                errors:
-                  idempotency_key:
-                    - 'The idempotency key field format is invalid.'
-
-    OnboardingUploadIdempotencyConflict:
-      description: >
-        Conflict - The tenant-scoped idempotency key represents a different upload or remains reserved
-        after its attachment was deleted
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/SimpleMessageResponse'
-          example:
-            message: The upload idempotency key was already used for a different upload.
 
     UnprocessableEntity:
       description: Unprocessable Entity - Input validation or workflow preconditions failed
@@ -11496,7 +11724,7 @@ paths:
       summary: Update Employee
       description: |
         Requires explicit employee update permission in the active Tenant and applicable Employee scope.
-        Record the manual BWR report date with `bwr_submission_date`. Use the dedicated BWR status operation for status changes and authority results.
+        The BWR report date and registration state are derived from authorized manual BWR observations.
       operationId: updateEmployee
       tags:
         - Employees
@@ -11516,11 +11744,6 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/EmployeeUpdateRequest'
-            examples:
-              reportDate:
-                summary: Record the date of a manual Bewacherregister report
-                value:
-                  bwr_submission_date: '2026-11-27'
       responses:
         '200':
           description: Employee updated
@@ -11578,99 +11801,8 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
-  /employees/{employee}/bwr/status:
-    put:
-      summary: Update Employee Bewacherregister Status
-      description: |
-        Requires Employee update authority in the active Tenant and applicable Employee scope.
-        After reporting the employee manually, record the report date with
-        `PATCH /employees/{employee}` and set the status to `pending`.
-        The API checks the employee's reporting data, active identity evidence, work authorization
-        where required, and residential history before accepting the transition to `pending`.
-
-        From `not_registered` the status can move to `pending`. From `pending` it can move to
-        `active`, `suspended`, or `revoked`. From `active` it can move to `suspended` or `revoked`.
-        From `suspended` it can move to `active` or `revoked`, and from `revoked` it can return to
-        `active`. The current writable status may also be resubmitted. The API records the timestamp
-        of the first `active` decision in `bwr_registered_at`.
-      operationId: updateEmployeeBwrStatus
-      tags:
-        - Employees
-      security:
-        - BearerAuth: []
-        - SessionAuth: []
-          CsrfToken: []
-      parameters:
-        - name: employee
-          in: path
-          required: true
-          description: Employee UUID identifier
-          schema:
-            type: string
-            format: uuid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/EmployeeBwrStatusUpdateRequest'
-            examples:
-              reported:
-                summary: Mark the manually reported employee as pending
-                value:
-                  status: pending
-              approved:
-                summary: Record authority approval and the assigned Bewacher-ID
-                value:
-                  status: active
-                  bwr_id: '0001234'
-                  notes: Approved by the authority.
-      responses:
-        '200':
-          description: Updated Employee with the recorded BWR report and status
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/EmployeeResponse'
-        '401':
-          $ref: '#/components/responses/SimpleUnauthorized'
-        '403':
-          $ref: '#/components/responses/SimpleForbidden'
-        '404':
-          description: Employee not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SimpleMessageResponse'
-        '419':
-          description: The browser session's CSRF token is missing or invalid
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SimpleMessageResponse'
-        '422':
-          description: Invalid input, missing reporting prerequisites or a disallowed status transition
-          content:
-            application/json:
-              schema:
-                oneOf:
-                  - $ref: '#/components/schemas/ValidationProblem'
-                  - $ref: '#/components/schemas/SimpleMessageResponse'
-              examples:
-                missingReportDate:
-                  value:
-                    message: Record the actual BWR submission date before marking the report pending.
-                    errors:
-                      bwr_submission_date:
-                        - Record the actual BWR submission date before marking the report pending.
-                disallowedTransition:
-                  value:
-                    message: BWR status transition from not_registered to active is not allowed.
-        '500':
-          $ref: '#/components/responses/SimpleInternalServerError'
-
   # =============================================================================
-  # Qualifications & Employee Documents (verified routes — presence guarded)
+  # Qualifications (verified routes — presence guarded)
   # =============================================================================
 
   /qualifications:
@@ -12161,268 +12293,6 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
-  /employees/{employee}/documents:
-    get:
-      summary: List Employee Documents
-      description: |
-        Returns metadata for documents belonging to the employee (`EmployeeDocumentPolicy::viewAny`).
-
-        **Self-service:** requires an explicitly granted permission with effective linked Employee scope.
-
-        **Authorization boundary:** Every metadata or content read requires `employee_document.read`, effective membership scope and authorization for the document classification. Linked-Employee self-service also requires `visible_to_employee`.
-
-        **Routing:** Lives under the authenticated `verified` middleware group alongside other `/v1` HR APIs; callers need a verified email address when that middleware applies.
-      operationId: listEmployeeDocuments
-      tags:
-        - Employees
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: employee
-          in: path
-          required: true
-          description: Employee UUID identifier
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: Documents returned (`data` includes `uploader` where loaded).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/EmployeeDocumentCollectionResponse'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
-    post:
-      summary: Upload Employee Document
-      description: |
-        Multipart upload validated by `UploadEmployeeDocumentRequest` (`EmployeeDocumentController::store`).
-
-        Files are encrypted at rest; responses mirror `EmployeeDocumentResource` and never expose `file_path`.
-
-        **Authorization boundary:** Every document mutation requires `employee_document.write`, effective membership scope and authorization for the document classification. Retention and holds may prohibit destruction of content.
-      operationId: createEmployeeDocument
-      tags:
-        - Employees
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: employee
-          in: path
-          required: true
-          description: Employee UUID identifier
-          schema:
-            type: string
-            format: uuid
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/UploadEmployeeDocumentRequest'
-            encoding:
-              file:
-                contentType: application/pdf, image/jpeg, image/png
-              title:
-                contentType: text/plain
-              description:
-                contentType: text/plain
-              document_type:
-                contentType: text/plain
-              expiry_date:
-                contentType: text/plain
-              visible_to_employee:
-                contentType: text/plain
-      responses:
-        '201':
-          description: Document stored and metadata returned
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/EmployeeDocumentSingleResponse'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
-  /employees/{employee}/documents/{document}:
-    get:
-      summary: Get Employee Document Metadata
-      description: |
-        Returns a single document row (`EmployeeDocumentPolicy::view`). Route-model binding is scoped: a `{document}` UUID that does not belong to `{employee}` yields **404**.
-
-        **Self-service:** requires an explicitly granted permission with effective linked Employee scope.
-
-        **Authorization boundary:** Every metadata or content read requires `employee_document.read`, effective membership scope and authorization for the document classification. Linked-Employee self-service also requires `visible_to_employee`.
-      operationId: getEmployeeDocument
-      tags:
-        - Employees
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: employee
-          in: path
-          required: true
-          description: Employee UUID identifier
-          schema:
-            type: string
-            format: uuid
-        - name: document
-          in: path
-          required: true
-          description: Employee document UUID (`employee_documents.id`)
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: Document metadata
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/EmployeeDocumentSingleResponse'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
-    delete:
-      summary: Delete Employee Document
-      description: |
-        Removes document content only when its retention category and holds permit removal. The service can retain minimal metadata and audit evidence independently of the content.
-
-        **Authorization boundary:** Every document mutation requires `employee_document.write`, effective membership scope and authorization for the document classification. Retention and holds may prohibit destruction of content.
-      operationId: deleteEmployeeDocument
-      tags:
-        - Employees
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: employee
-          in: path
-          required: true
-          description: Employee UUID identifier
-          schema:
-            type: string
-            format: uuid
-        - name: document
-          in: path
-          required: true
-          description: Employee document UUID
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '204':
-          description: Deleted (empty body)
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          description: Category retention or an applicable hold prevents removal.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PersonnelConflict'
-              example:
-                code: RETENTION_CONFLICT
-                message: The requested removal is unavailable.
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
-  /employees/{employee}/documents/{document}/download:
-    get:
-      summary: Download Employee Document File
-      description: |
-        Streams decrypted bytes with `Content-Type` set to the stored MIME type and `Content-Disposition: attachment` using a sanitized filename.
-
-        **Self-service:** requires an explicitly granted permission with effective linked Employee scope.
-
-        **Authorization boundary:** Every metadata or content read requires `employee_document.read`, effective membership scope and authorization for the document classification. Linked-Employee self-service also requires `visible_to_employee`.
-
-        **404:** Returned when the ciphertext blob is missing from disk (`EmployeeDocumentFileNotFoundException` maps to *File not found*) — see feature tests.
-
-        **500:** Returned when ciphertext exists but cannot be decrypted or parsed (invalid envelope). Covered by `EmployeeDocumentControllerTest` (`returns 500 when encrypted document blob is invalid`).
-      operationId: downloadEmployeeDocument
-      tags:
-        - Employees
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: employee
-          in: path
-          required: true
-          description: Employee UUID identifier
-          schema:
-            type: string
-            format: uuid
-        - name: document
-          in: path
-          required: true
-          description: Employee document UUID
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: |
-            Binary document body. Typical `Content-Type` values include `application/pdf`, `image/jpeg`, or `image/png`.
-          headers:
-            Content-Type:
-              schema:
-                type: string
-              description: Mirrors the stored MIME type on the document row.
-            Content-Disposition:
-              schema:
-                type: string
-              description: Attachment disposition with sanitized filename.
-          content:
-            application/octet-stream:
-              schema:
-                type: string
-                format: binary
-            application/pdf:
-              schema:
-                type: string
-                format: binary
-            image/jpeg:
-              schema:
-                type: string
-                format: binary
-            image/png:
-              schema:
-                type: string
-                format: binary
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
   /establishments:
     get:
       summary: List authorized organizational establishments
@@ -12764,14 +12634,16 @@ paths:
     get:
       summary: List authorized personnel evidence metadata
       operationId: listPersonnelEvidence
-      tags: [Employees]
-      description: Returns only records visible under explicit permission, membership scope, and document classification. Hidden records produce neither metadata nor counts.
+      tags:
+        - Employees
+      x-activation-issue: SecPal/api#3115
+      description: Requires a current active membership and explicit permission for the action, document classification and applicable Employee scope. The list excludes identifiers, counts and other metadata of unavailable evidence. Released agreements can be visible to the linked Employee with an explicit own-metadata grant. Criteria for ordinary processing apply equally to metadata, filenames, previews, search, exports and queued work. No customer access is permitted.
       security:
         - BearerAuth: []
         - SessionAuth: []
       responses:
         '200':
-          description: Authorized metadata
+          description: Authorized metadata in a non-paginated array
           content:
             application/json:
               schema:
@@ -12779,17 +12651,677 @@ paths:
                 items:
                   $ref: '#/components/schemas/PersonnelEvidence'
               example:
-                - id: '550e8400-e29b-41d4-a716-446655440040'
-                  employee_id: '550e8400-e29b-41d4-a716-446655440001'
-                  kind: termination
-                  recorded_at: '2026-06-15T10:00:00Z'
-                  termination_milestone: draft
+                - id: 550e8400-e29b-41d4-a716-446655440040
+                  classification: agreement
+                  title: Employment agreement
+                  file_name: agreement.pdf
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
+          $ref: '#/components/responses/PersonnelEvidenceUnavailable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      summary: Create purpose-authorized personnel evidence
+      operationId: createPersonnelEvidence
+      tags:
+        - Employees
+      x-activation-issue: SecPal/api#3115
+      description: Requires a current active membership and explicit permission for the action, document classification and applicable Employee scope. Creation also requires tenant-wide authority to approve the exact retention purposes. Unsupported or ambiguous applicability prevents collection. An agreement, qualifying evidence or independently justified residence/work-authorization copy uses this boundary. It accepts no BWR-only copy or generic attachment.
+      security:
+        - BearerAuth: []
+        - SessionAuth: []
+          CsrfToken: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PersonnelEvidenceWrite'
+            encoding:
+              file:
+                contentType: application/pdf, image/jpeg, image/png
+              approvals:
+                contentType: application/json
+            examples:
+              workAuthorization:
+                summary: Separately justified work-authorization copy
+                value:
+                  classification: work_authorization
+                  title: Work authorization
+                  file: work-authorization.pdf
+                  approvals:
+                    - rule: work_authorization_copy
+                      rule_version: de-2026-11-29.v1
+                      legal_basis: AufenthG § 4a Abs. 5 Satz 3 Nr. 2
+                      applicability_reference: 550e8400-e29b-41d4-a716-446655440020
+                      source_reviewed_on: '2026-11-29'
+                      review_due_at: '2027-02-15T10:00:00Z'
+                      employment_period_id: 550e8400-e29b-41d4-a716-446655440021
+      responses:
+        '201':
+          description: Created evidence reference
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonnelReference'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonnelEvidenceUnavailable'
+        '409':
+          $ref: '#/components/responses/PersonnelEvidenceConflict'
+        '419':
+          $ref: '#/components/responses/PersonnelEvidenceCsrf'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /employees/{employee}/personnel-evidence/{evidence}/corrections:
+    parameters:
+      - $ref: '#/components/parameters/PersonnelEmployee'
+      - $ref: '#/components/parameters/PersonnelEvidenceId'
+    post:
+      summary: Create a corrected personnel evidence version
+      operationId: correctPersonnelEvidence
+      tags:
+        - Employees
+      x-activation-issue: SecPal/api#3115
+      description: Requires a current active membership and explicit permission for the action, document classification and applicable Employee scope. Also requires tenant-wide retention authority. The prior version must have the same classification and remains subject to its own retention, preservation and restrictions. Correction does not destroy or overwrite prior evidence.
+      security:
+        - BearerAuth: []
+        - SessionAuth: []
+          CsrfToken: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PersonnelEvidenceWrite'
+            encoding:
+              file:
+                contentType: application/pdf, image/jpeg, image/png
+              approvals:
+                contentType: application/json
+            examples:
+              workAuthorization:
+                summary: Separately justified work-authorization copy
+                value:
+                  classification: work_authorization
+                  title: Work authorization
+                  file: work-authorization.pdf
+                  approvals:
+                    - rule: work_authorization_copy
+                      rule_version: de-2026-11-29.v1
+                      legal_basis: AufenthG § 4a Abs. 5 Satz 3 Nr. 2
+                      applicability_reference: 550e8400-e29b-41d4-a716-446655440020
+                      source_reviewed_on: '2026-11-29'
+                      review_due_at: '2027-02-15T10:00:00Z'
+                      employment_period_id: 550e8400-e29b-41d4-a716-446655440021
+      responses:
+        '201':
+          description: Created correction reference
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonnelReference'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonnelEvidenceUnavailable'
+        '409':
+          $ref: '#/components/responses/PersonnelEvidenceConflict'
+        '419':
+          $ref: '#/components/responses/PersonnelEvidenceCsrf'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /employees/{employee}/personnel-evidence/{evidence}/content:
+    parameters:
+      - $ref: '#/components/parameters/PersonnelEmployee'
+      - $ref: '#/components/parameters/PersonnelEvidenceId'
+    get:
+      summary: Read authorized personnel evidence content
+      operationId: readPersonnelEvidenceContent
+      tags:
+        - Employees
+      x-activation-issue: SecPal/api#3115
+      description: Requires a current active membership and explicit permission for the action, document classification and applicable Employee scope. Read permission is independent of metadata and the other content action. Released agreements can be accessed by the linked Employee with the explicit own-read grant. Processing restriction, erasure, unresolved decisions and recovery quarantine deny ordinary access.
+      security:
+        - BearerAuth: []
+        - SessionAuth: []
+      responses:
+        '200':
+          description: Authorized encrypted-at-rest content returned over the authenticated transport
+          headers:
+            Cache-Control:
+              description: Sensitive responses prohibit caching.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonnelEvidenceUnavailable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /employees/{employee}/personnel-evidence/{evidence}/download:
+    parameters:
+      - $ref: '#/components/parameters/PersonnelEmployee'
+      - $ref: '#/components/parameters/PersonnelEvidenceId'
+    get:
+      summary: Download authorized personnel evidence content
+      operationId: downloadPersonnelEvidence
+      tags:
+        - Employees
+      x-activation-issue: SecPal/api#3115
+      description: Requires a current active membership and explicit permission for the action, document classification and applicable Employee scope. Download permission is independent of metadata and the other content action. Released agreements can be accessed by the linked Employee with the explicit own-download grant. Processing restriction, erasure, unresolved decisions and recovery quarantine deny ordinary access.
+      security:
+        - BearerAuth: []
+        - SessionAuth: []
+      responses:
+        '200':
+          description: Authorized encrypted-at-rest content returned over the authenticated transport
+          headers:
+            Cache-Control:
+              description: Sensitive responses prohibit caching.
+              schema:
+                type: string
+                const: no-store
+            Content-Disposition:
+              description: Attachment disposition with a sanitized filename when available.
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonnelEvidenceUnavailable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /employees/{employee}/personnel-evidence/{evidence}/release:
+    parameters:
+      - $ref: '#/components/parameters/PersonnelEmployee'
+      - $ref: '#/components/parameters/PersonnelEvidenceId'
+    post:
+      summary: Release an agreement for authorized self-service
+      operationId: releasePersonnelAgreement
+      tags:
+        - Employees
+      x-activation-issue: SecPal/api#3115
+      description: Requires a current active membership and explicit permission for the action, document classification and applicable Employee scope. Requires agreement approval authority. Release does not grant a permission. Self-service requires a separate current linked_employee grant for each action.
+      security:
+        - BearerAuth: []
+        - SessionAuth: []
+          CsrfToken: []
+      responses:
+        '204':
+          description: Agreement release recorded
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonnelEvidenceUnavailable'
+        '409':
+          $ref: '#/components/responses/PersonnelEvidenceConflict'
+        '419':
+          $ref: '#/components/responses/PersonnelEvidenceCsrf'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /employees/{employee}/personnel-evidence/{evidence}/observations:
+    parameters:
+      - $ref: '#/components/parameters/PersonnelEmployee'
+      - $ref: '#/components/parameters/PersonnelEvidenceId'
+    post:
+      summary: Record a personnel evidence observation
+      operationId: recordPersonnelEvidenceObservation
+      tags:
+        - Employees
+      x-activation-issue: SecPal/api#3115
+      description: Requires a current active membership and explicit permission for the action, document classification and applicable Employee scope. An approval observation uses approval authority. Record draft, approval, print, signature, dispatch, receipt and notice expiry as separate facts. The server records the responsible actor. An electronic-signature observation does not establish the written form required for German termination.
+      security:
+        - BearerAuth: []
+        - SessionAuth: []
+          CsrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonnelEvidenceObservation'
+            examples:
+              originalWriting:
+                value:
+                  observation: signature
+                  reference: 550e8400-e29b-41d4-a716-446655440050
+                  observed_at: '2026-11-25T10:00:00Z'
+                  signature_form: original_writing
+      responses:
+        '201':
+          description: Created observation reference
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonnelReference'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonnelEvidenceUnavailable'
+        '409':
+          $ref: '#/components/responses/PersonnelEvidenceConflict'
+        '419':
+          $ref: '#/components/responses/PersonnelEvidenceCsrf'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /employees/{employee}/personnel-evidence/{evidence}/holds:
+    parameters:
+      - $ref: '#/components/parameters/PersonnelEmployee'
+      - $ref: '#/components/parameters/PersonnelEvidenceId'
+    post:
+      summary: Record a scoped hold or processing restriction
+      operationId: createPersonnelEvidenceHold
+      tags:
+        - Employees
+      x-activation-issue: SecPal/api#3115
+      description: Requires a current active membership and explicit tenant-wide hold authority for the exact document classification. Preserve only concretely justified evidence with a review instant. A preservation hold confers no access and cannot silently override mandatory destruction. A processing restriction denies ordinary processing while the restriction applies. The server records the actor and version and hands off the decision independently.
+      security:
+        - BearerAuth: []
+        - SessionAuth: []
+          CsrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonnelEvidenceHold'
+            examples:
+              restriction:
+                value:
+                  authority: processing_restriction
+                  authority_reference: 550e8400-e29b-41d4-a716-446655440051
+                  reason: Review the documented request for restriction.
+                  review_due_at: '2027-02-01T10:00:00Z'
+      responses:
+        '202':
+          description: Local decision committed and the external handoff may still be pending
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonnelReference'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonnelEvidenceUnavailable'
+        '409':
+          $ref: '#/components/responses/PersonnelEvidenceConflict'
+        '419':
+          $ref: '#/components/responses/PersonnelEvidenceCsrf'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /employees/{employee}/personnel-evidence/{evidence}/holds/{hold}/release:
+    parameters:
+      - $ref: '#/components/parameters/PersonnelEmployee'
+      - $ref: '#/components/parameters/PersonnelEvidenceId'
+      - $ref: '#/components/parameters/PersonnelHoldId'
+    post:
+      summary: Release an exact hold or processing restriction
+      operationId: releasePersonnelEvidenceHold
+      tags:
+        - Employees
+      x-activation-issue: SecPal/api#3115
+      description: Requires a current active membership and explicit tenant-wide hold authority for the exact document classification. Bind release to the original hold and exact review authority. Reevaluate applicable purposes and any independent restrictions before access resumes.
+      security:
+        - BearerAuth: []
+        - SessionAuth: []
+          CsrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonnelEvidenceHoldRelease'
+      responses:
+        '202':
+          description: Local release decision committed and the external handoff may still be pending
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonnelEvidenceUnavailable'
+        '409':
+          $ref: '#/components/responses/PersonnelEvidenceConflict'
+        '419':
+          $ref: '#/components/responses/PersonnelEvidenceCsrf'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /employees/{employee}/personnel-evidence/{evidence}/purposes:
+    parameters:
+      - $ref: '#/components/parameters/PersonnelEmployee'
+      - $ref: '#/components/parameters/PersonnelEvidenceId'
+    get:
+      summary: List authorized retention-purpose references
+      operationId: listPersonnelEvidencePurposeReferences
+      tags:
+        - Employees
+      x-activation-issue: SecPal/api#3115
+      description: Requires a current active membership and explicit tenant-wide permission for retention administration and the exact document classification. This administration projection supplies exact identifiers for review. It exposes no content, legal-basis text, review evidence or storage metadata. It never grants ordinary processing.
+      security:
+        - BearerAuth: []
+        - SessionAuth: []
+      responses:
+        '200':
+          description: Authorized purpose references
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PersonnelReference'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonnelEvidenceUnavailable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /employees/{employee}/personnel-evidence/{evidence}/purposes/{purpose}/decisions:
+    parameters:
+      - $ref: '#/components/parameters/PersonnelEmployee'
+      - $ref: '#/components/parameters/PersonnelEvidenceId'
+      - $ref: '#/components/parameters/PersonnelPurposeId'
+    post:
+      summary: Record a purpose event or review decision
+      operationId: recordPersonnelEvidencePurposeDecision
+      tags:
+        - Employees
+      x-activation-issue: SecPal/api#3115
+      description: Requires a current active membership and explicit tenant-wide permission for retention administration and the exact document classification. Record an applicable event, renew a bounded review, close an ended purpose, review an employment-end correction for a superseded closure, or minimize personal metadata. Non-employment events use verified_at. Employment-end events use the current authorized approval and its effective instant. Minimization additionally requires correction authority. Open purposes, holds and pending decisions continue to govern access and erasure.
+      security:
+        - BearerAuth: []
+        - SessionAuth: []
+          CsrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonnelPurposeDecision'
+            examples:
+              close:
+                value:
+                  action: close
+                  review_reference: 550e8400-e29b-41d4-a716-446655440052
+      responses:
+        '202':
+          description: Local privacy decision committed and the external handoff may still be pending
+        '204':
+          description: Review renewed or the exact event was already recorded
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonnelEvidenceUnavailable'
+        '409':
+          $ref: '#/components/responses/PersonnelEvidenceConflict'
+        '419':
+          $ref: '#/components/responses/PersonnelEvidenceCsrf'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /employees/{employee}/personnel-evidence/{evidence}/erasure-requests:
+    parameters:
+      - $ref: '#/components/parameters/PersonnelEmployee'
+      - $ref: '#/components/parameters/PersonnelEvidenceId'
+    post:
+      summary: Record an authorized business erasure decision
+      operationId: requestPersonnelEvidenceErasure
+      tags:
+        - Employees
+      x-activation-issue: SecPal/api#3115
+      description: Requires a current active membership and explicit tenant-wide destruction authority for the exact document classification. Every applicable purpose must be closed and acknowledged, with no unresolved hold or superseded employment-end basis. Accepted erasure suppresses ordinary access and requires independent reconciliation before restored data can be released. It makes no claim about physical destruction of all recoverable copies.
+      security:
+        - BearerAuth: []
+        - SessionAuth: []
+          CsrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonnelEvidenceReviewReference'
+            examples:
+              approvedReview:
+                value:
+                  review_reference: 550e8400-e29b-41d4-a716-446655440053
+      responses:
+        '202':
+          description: Business erasure decision committed and the external handoff may still be pending
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonnelEvidenceUnavailable'
+        '409':
+          $ref: '#/components/responses/PersonnelEvidenceConflict'
+        '419':
+          $ref: '#/components/responses/PersonnelEvidenceCsrf'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /employees/{employee}/employment-periods/{period}/end-boundary-reviews:
+    parameters:
+      - $ref: '#/components/parameters/PersonnelEmployee'
+      - $ref: '#/components/parameters/PersonnelPeriodId'
+    post:
+      summary: Review an exact employment end boundary
+      operationId: reviewPersonnelEmploymentEndBoundary
+      tags:
+        - Employees
+      x-activation-issue: SecPal/api#3115
+      description: Requires a current active membership and explicit permission for the action, document classification and applicable Employee scope. Requires observation authority and applicable evidence for the exact period, basis and effective instant. Review authenticates the boundary for a separate end decision. Fixed-term expiry also requires the governing terms evidence and confirmed actual end.
+      security:
+        - BearerAuth: []
+        - SessionAuth: []
+          CsrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonnelEmploymentEndBoundary'
+            examples:
+              ordinaryTermination:
+                value:
+                  basis: ordinary_termination
+                  evidence_id: 550e8400-e29b-41d4-a716-446655440040
+                  authority_reference: 550e8400-e29b-41d4-a716-446655440055
+                  effective_at: '2026-12-31T23:00:00Z'
+      responses:
+        '201':
+          description: Reviewed boundary reference
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonnelReference'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonnelEvidenceUnavailable'
+        '409':
+          $ref: '#/components/responses/PersonnelEvidenceConflict'
+        '419':
+          $ref: '#/components/responses/PersonnelEvidenceCsrf'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /employees/{employee}/employment-periods/{period}/end-decisions:
+    parameters:
+      - $ref: '#/components/parameters/PersonnelEmployee'
+      - $ref: '#/components/parameters/PersonnelPeriodId'
+    post:
+      summary: Decide or correct an effective employment end
+      operationId: decidePersonnelEmploymentEnd
+      tags:
+        - Employees
+      x-activation-issue: SecPal/api#3115
+      description: Requires a current active membership and explicit permission for the action, document classification and applicable Employee scope. Requires evidence approval authority and the separately reviewed boundary. Original writing and validated receipt are required where applicable. A correction cites the current approval and preserves prior decisions and terms. An extended interval needs authorized Establishment coverage. The transaction preserves unrelated valid grants, future bases and other Tenant memberships.
+      security:
+        - BearerAuth: []
+        - SessionAuth: []
+          CsrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonnelEmploymentEndDecision'
+            examples:
+              firstDecision:
+                value:
+                  basis: ordinary_termination
+                  evidence_id: 550e8400-e29b-41d4-a716-446655440040
+                  authority_reference: 550e8400-e29b-41d4-a716-446655440055
+                  effective_at: '2026-12-31T23:00:00Z'
+                  reason: The reviewed original writing and confirmed receipt establish the recorded boundary.
+                  boundary_id: 550e8400-e29b-41d4-a716-446655440056
+                  observations:
+                    - 550e8400-e29b-41d4-a716-446655440057
+                    - 550e8400-e29b-41d4-a716-446655440058
+              correction:
+                value:
+                  basis: ordinary_termination
+                  evidence_id: 550e8400-e29b-41d4-a716-446655440040
+                  authority_reference: 550e8400-e29b-41d4-a716-446655440055
+                  effective_at: '2026-12-31T23:00:00Z'
+                  reason: The reviewed original writing and confirmed receipt establish the recorded boundary.
+                  boundary_id: 550e8400-e29b-41d4-a716-446655440056
+                  observations:
+                    - 550e8400-e29b-41d4-a716-446655440057
+                    - 550e8400-e29b-41d4-a716-446655440058
+                  replaces_approval_id: 550e8400-e29b-41d4-a716-446655440059
+                  coverage_establishment_id: 550e8400-e29b-41d4-a716-446655440060
+      responses:
+        '201':
+          description: Created employment-end approval reference
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonnelReference'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonnelEvidenceUnavailable'
+        '409':
+          $ref: '#/components/responses/PersonnelEvidenceConflict'
+        '419':
+          $ref: '#/components/responses/PersonnelEvidenceCsrf'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /employees/{employee}/bwr/evidence:
+    parameters:
+      - $ref: '#/components/parameters/PersonnelEmployee'
+    post:
+      summary: Record a manual Bewacherregister observation
+      operationId: recordPersonnelBwrEvidence
+      tags:
+        - Employees
+      x-activation-issue: SecPal/api#3115
+      description: Requires a current active membership, applicable Employee scope and explicit BWR observation authority for upload and declared destruction or BWR approval authority for registration. Successful external upload, operator declaration of copy destruction and registration state are separate records. The current actor and recording time are server-owned. Use the exact prior upload reference for downstream observations. The operation accepts JSON only and does not accept identity-copy bytes, screenshots or recoverable derivatives.
+      security:
+        - BearerAuth: []
+        - SessionAuth: []
+          CsrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonnelBwrEvidenceWrite'
+            examples:
+              uploadCompleted:
+                value:
+                  kind: upload_completed
+                  reference: 550e8400-e29b-41d4-a716-446655440061
+                  observed_at: '2026-11-27T10:00:00Z'
+              copyDestructionDeclared:
+                value:
+                  kind: copy_destruction_declared
+                  reference: 550e8400-e29b-41d4-a716-446655440061
+                  observed_at: '2026-11-27T10:00:00Z'
+                  upload_id: 550e8400-e29b-41d4-a716-446655440062
+              registrationObserved:
+                value:
+                  kind: registration_state
+                  reference: 550e8400-e29b-41d4-a716-446655440061
+                  observed_at: '2026-11-27T10:00:00Z'
+                  upload_id: 550e8400-e29b-41d4-a716-446655440062
+                  registration_state: active
+                  bwr_id: '0001234'
+      responses:
+        '201':
+          description: Created manual observation reference
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonnelReference'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PersonnelEvidenceUnavailable'
+        '409':
+          $ref: '#/components/responses/PersonnelEvidenceConflict'
+        '419':
+          $ref: '#/components/responses/PersonnelEvidenceCsrf'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -16040,85 +16572,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
-  /onboarding/submissions/{submission}/files:
-    post:
-      summary: Upload Onboarding Submission Attachment
-      description: |
-        Upload a binary attachment for an existing onboarding form submission owned by the authenticated
-        pre-contract employee. The same upload surface is available on every wizard step. Use
-        `document_type` to classify the file: contract copy, identity document, or banking verification
-        (`contract`, `id_document`, or `banking_details`). When `document_type` is `id_document`, send
-        `document_subtype` to identify whether the file is a combined identity document, a front/back
-        identity split, proof-of-residence evidence, or a front/back residence permit upload. Accepted
-        formats: PDF, JPG, PNG; max 10240 KiB (10 MiB).
-
-        Clients that may retry after an interrupted response should generate one opaque, unpredictable
-        `idempotency_key` per logical upload and reuse it only for an exact retry. The key is tenant-scoped.
-        An exact retry must match the original submission, file bytes, sanitized filename,
-        `document_type`, and `document_subtype`; it returns the existing, non-deleted attachment with
-        `200 OK`, even if the submission is no longer editable. After an attachment is deleted, the
-        idempotency key remains reserved and a retry returns `409 Conflict`. Reusing the key for any
-        different upload also returns `409 Conflict`. A new upload with an unused key, or without a key,
-        returns `201 Created`.
-
-        Valid request examples:
-        - `file=signed-contract.pdf`, `document_type=contract`, `idempotency_key=7G2zJ6mJdQn4xYK8fVk2wU9cR3pL5sTa`
-        - `file=passport-front.jpg`, `document_type=id_document`, `document_subtype=identity_document_front`
-        - `file=residence-permit-front.jpg`, `document_type=id_document`, `document_subtype=residence_permit_front`
-
-        Invalid request examples:
-        - `file=passport-front.jpg`, `document_type=id_document` without `document_subtype` returns a `422` validation response
-        - `idempotency_key=invalid-key-with-an-illegal-char!` returns a `422` validation response
-      operationId: uploadOnboardingSubmissionFile
-      tags:
-        - Onboarding
-      security:
-        - BearerAuth: []
-        - SessionAuth: []
-          CsrfToken: []
-      parameters:
-        - name: submission
-          in: path
-          required: true
-          description: Submission UUID.
-          schema:
-            type: string
-            format: uuid
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/UploadOnboardingSubmissionFileRequest'
-            encoding:
-              file:
-                contentType: application/pdf, image/jpeg, image/png
-      responses:
-        '200':
-          description: Exact idempotent retry; the originally created onboarding attachment is returned.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OnboardingSubmissionFileUploadResponse'
-        '201':
-          description: A new onboarding submission attachment was uploaded successfully.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OnboardingSubmissionFileUploadResponse'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/OnboardingUploadIdempotencyConflict'
-        '422':
-          $ref: '#/components/responses/OnboardingUploadMissingDocumentSubtype'
         '500':
           $ref: '#/components/responses/InternalServerError'
 

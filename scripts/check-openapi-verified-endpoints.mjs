@@ -5,11 +5,11 @@
 /**
  * Regression guard: fail if docs/openapi.yaml omits verified API operations
  * or regresses their critical contract invariants (membership and identity +
- * German address reference data + employee documents + qualification catalog +
- * employee qualifications + employee compliance alerts + manual BWR status +
- * onboarding upload idempotency +
+ * German address reference data + qualification catalog +
+ * employee qualifications + employee compliance alerts +
  * passkey enrollment and deletion password step-up + canonical schema-4
- * bootstrap and notification runtime metadata).
+ * bootstrap and notification runtime metadata). Staged personnel operations
+ * are checked separately from the verified runtime operation inventory.
  *
  * Usage: node scripts/check-openapi-verified-endpoints.mjs <path-to-openapi.yaml>
  */
@@ -25,12 +25,6 @@ const REQUIRED_OPERATIONS = [
   ['get', '/addresses/de/localities'],
   ['get', '/addresses/de/status'],
   ['get', '/employees/compliance-alerts'],
-  ['put', '/employees/{employee}/bwr/status'],
-  ['get', '/employees/{employee}/documents'],
-  ['post', '/employees/{employee}/documents'],
-  ['get', '/employees/{employee}/documents/{document}'],
-  ['get', '/employees/{employee}/documents/{document}/download'],
-  ['delete', '/employees/{employee}/documents/{document}'],
   ['get', '/qualifications'],
   ['post', '/qualifications'],
   ['get', '/qualifications/{qualification}'],
@@ -41,7 +35,6 @@ const REQUIRED_OPERATIONS = [
   ['get', '/employee-qualifications/{employeeQualification}'],
   ['patch', '/employee-qualifications/{employeeQualification}'],
   ['delete', '/employee-qualifications/{employeeQualification}'],
-  ['post', '/onboarding/submissions/{submission}/files'],
   ['post', '/me/passkeys/challenges/registration'],
   ['post', '/me/passkeys/challenges/registration/{challengeId}/verify'],
   ['delete', '/me/passkeys/{credentialId}'],
@@ -51,6 +44,48 @@ const readSecurity = [{ BearerAuth: [] }, { SessionAuth: [] }]
 const writeSecurity = [{ BearerAuth: [] }, { SessionAuth: [], CsrfToken: [] }]
 const browserWriteSecurity = [{ SessionAuth: [], CsrfToken: [] }]
 const nativeWriteSecurity = [{ BearerAuth: [] }]
+
+const personnelEmployee = '/employees/{employee}'
+const personnelEvidence = `${personnelEmployee}/personnel-evidence`
+const evidenceRecord = `${personnelEvidence}/{evidence}`
+const employmentPeriod = `${personnelEmployee}/employment-periods/{period}`
+const stagedPersonnelOperations = [
+  ['get', personnelEvidence],
+  ['post', personnelEvidence, 'PersonnelEvidenceWrite'],
+  ['post', `${evidenceRecord}/corrections`, 'PersonnelEvidenceWrite'],
+  ['get', `${evidenceRecord}/content`],
+  ['get', `${evidenceRecord}/download`],
+  ['post', `${evidenceRecord}/release`],
+  ['post', `${evidenceRecord}/observations`, 'PersonnelEvidenceObservation'],
+  ['post', `${evidenceRecord}/holds`, 'PersonnelEvidenceHold'],
+  [
+    'post',
+    `${evidenceRecord}/holds/{hold}/release`,
+    'PersonnelEvidenceHoldRelease',
+  ],
+  ['get', `${evidenceRecord}/purposes`],
+  [
+    'post',
+    `${evidenceRecord}/purposes/{purpose}/decisions`,
+    'PersonnelPurposeDecision',
+  ],
+  [
+    'post',
+    `${evidenceRecord}/erasure-requests`,
+    'PersonnelEvidenceReviewReference',
+  ],
+  [
+    'post',
+    `${employmentPeriod}/end-boundary-reviews`,
+    'PersonnelEmploymentEndBoundary',
+  ],
+  [
+    'post',
+    `${employmentPeriod}/end-decisions`,
+    'PersonnelEmploymentEndDecision',
+  ],
+  ['post', `${personnelEmployee}/bwr/evidence`, 'PersonnelBwrEvidenceWrite'],
+]
 
 const MEMBERSHIP_IDENTITY_OPERATIONS = [
   ['get', '/auth/membership-context', readSecurity],
@@ -226,10 +261,6 @@ const customerUpdateSchema =
   customerUpdateRequestBody?.content?.['application/json']?.schema ?? {}
 const customerUpdateRequest = schemas.CustomerUpdateRequest ?? {}
 const employeeComplianceAlerts = paths['/employees/compliance-alerts']?.get
-const onboardingSubmissionFileUpload =
-  paths['/onboarding/submissions/{submission}/files']?.post
-const onboardingSubmissionFileUploadRequest =
-  schemas.UploadOnboardingSubmissionFileRequest ?? {}
 const passkeyRegistrationStart =
   paths['/me/passkeys/challenges/registration']?.post
 const passkeyRegistrationVerification =
@@ -240,6 +271,97 @@ const passkeyCurrentPasswordStepUp =
 const passkeyRegistrationVerificationRequest =
   schemas.PasskeyRegistrationVerificationRequest ?? {}
 const contractErrors = []
+
+for (const [method, uri, schema] of stagedPersonnelOperations) {
+  const operation = paths[uri]?.[method]
+  const write = method === 'post'
+  const media =
+    schema === 'PersonnelEvidenceWrite'
+      ? 'multipart/form-data'
+      : 'application/json'
+  const content = operation?.requestBody?.content
+  if (
+    operation?.['x-activation-issue'] !== 'SecPal/api#3115' ||
+    operationKeys.has(`${method.toUpperCase()} ${uri}`) ||
+    !isDeepStrictEqual(
+      operation.security,
+      write ? writeSecurity : readSecurity
+    ) ||
+    operation.responses?.['403']?.$ref !==
+      '#/components/responses/PersonnelEvidenceUnavailable' ||
+    (write &&
+      (operation.responses?.['409']?.$ref !==
+        '#/components/responses/PersonnelEvidenceConflict' ||
+        operation.responses?.['419']?.$ref !==
+          '#/components/responses/PersonnelEvidenceCsrf')) ||
+    (schema
+      ? operation.requestBody?.required !== true ||
+        Object.keys(content ?? {}).length !== 1 ||
+        content?.[media]?.schema?.$ref !== `#/components/schemas/${schema}`
+      : operation?.requestBody !== undefined)
+  ) {
+    contractErrors.push(
+      `${method.toUpperCase()} ${uri} must retain its staged personnel declaration, authentication, and closed input and error boundaries.`
+    )
+  }
+}
+
+const retiredPersonnelPath =
+  /^(?:\/employees\/\{[^{}]+\}\/(?:bwr\/status|terminate|documents(?:\/\{[^{}]+\}(?:\/download)?)?)|\/onboarding\/submissions\/\{[^{}]+\}\/files(?:\/\{[^{}]+\})?)$/
+if (Object.keys(paths).some((uri) => retiredPersonnelPath.test(uri))) {
+  contractErrors.push('A retired personnel route must not be published.')
+}
+
+const personnelCutoverPath =
+  /^\/employees\/\{[^{}]+\}\/(?:personnel-evidence(?:\/|$)|bwr\/evidence(?:\/|$)|employment-periods\/\{[^{}]+\}\/end-(?:boundary-reviews|decisions)(?:\/|$))/
+for (const [uri, pathItem] of Object.entries(paths)) {
+  if (!personnelCutoverPath.test(uri)) continue
+  for (const method of [
+    'get',
+    'post',
+    'put',
+    'patch',
+    'delete',
+    'head',
+    'options',
+    'trace',
+  ]) {
+    if (
+      pathItem[method] &&
+      !stagedPersonnelOperations.some(
+        ([expectedMethod, expectedUri]) =>
+          method === expectedMethod && uri === expectedUri
+      )
+    ) {
+      contractErrors.push(
+        `Unexpected staged personnel operation ${method.toUpperCase()} ${uri}.`
+      )
+    }
+  }
+}
+
+for (const name of [
+  'PersonnelEvidenceUnavailable',
+  'PersonnelEvidenceConflict',
+]) {
+  if (
+    responses[name]?.content?.['application/json']?.schema?.$ref !==
+    '#/components/schemas/SimpleMessageResponse'
+  ) {
+    contractErrors.push(
+      `${name} must keep a neutral message-only personnel error.`
+    )
+  }
+}
+
+for (const action of ['content', 'download']) {
+  const response = paths[`${evidenceRecord}/${action}`]?.get?.responses?.['200']
+  if (response?.headers?.['Cache-Control']?.schema?.const !== 'no-store') {
+    contractErrors.push(
+      `${action} must keep the staged personnel content uncached.`
+    )
+  }
+}
 const canonicalLogout = paths['/auth/logout']?.post ?? {}
 const canonicalLogoutSecurityAlternatives = writeSecurity
 
@@ -367,55 +489,6 @@ if (
 ) {
   contractErrors.push(
     'POST /auth/logout must preserve the canonical /auth/logout security alternatives: BearerAuth, or SessionAuth with CsrfToken.'
-  )
-}
-
-const onboardingUploadIdempotencyKey =
-  onboardingSubmissionFileUploadRequest.properties?.idempotency_key ?? {}
-const onboardingUploadConflict =
-  responses.OnboardingUploadIdempotencyConflict ?? {}
-const onboardingUploadValidation =
-  responses.OnboardingUploadMissingDocumentSubtype ?? {}
-
-if (
-  onboardingSubmissionFileUpload?.requestBody?.content?.['multipart/form-data']
-    ?.schema?.$ref !==
-    '#/components/schemas/UploadOnboardingSubmissionFileRequest' ||
-  onboardingSubmissionFileUploadRequest.required?.includes('idempotency_key') ||
-  onboardingUploadIdempotencyKey.type !== 'string' ||
-  onboardingUploadIdempotencyKey.minLength !== 32 ||
-  onboardingUploadIdempotencyKey.maxLength !== 64 ||
-  onboardingUploadIdempotencyKey.pattern !== '^[A-Za-z0-9_-]+$' ||
-  onboardingSubmissionFileUpload?.responses?.['200']?.content?.[
-    'application/json'
-  ]?.schema?.$ref !==
-    '#/components/schemas/OnboardingSubmissionFileUploadResponse' ||
-  onboardingSubmissionFileUpload?.responses?.['201']?.content?.[
-    'application/json'
-  ]?.schema?.$ref !==
-    '#/components/schemas/OnboardingSubmissionFileUploadResponse' ||
-  onboardingSubmissionFileUpload?.responses?.['409']?.$ref !==
-    '#/components/responses/OnboardingUploadIdempotencyConflict' ||
-  onboardingSubmissionFileUpload?.responses?.['422']?.$ref !==
-    '#/components/responses/OnboardingUploadMissingDocumentSubtype' ||
-  !onboardingUploadConflict.description?.includes('different upload') ||
-  !onboardingUploadConflict.description?.includes(
-    'remains reserved after its attachment was deleted'
-  ) ||
-  onboardingUploadConflict.content?.['application/json']?.schema?.$ref !==
-    '#/components/schemas/SimpleMessageResponse' ||
-  onboardingUploadConflict.content?.['application/json']?.example?.message !==
-    'The upload idempotency key was already used for a different upload.' ||
-  onboardingUploadValidation.description !==
-    'Validation Error - Invalid onboarding upload request' ||
-  onboardingUploadValidation.content?.['application/json']?.schema?.$ref !==
-    '#/components/schemas/ValidationProblem' ||
-  onboardingUploadValidation.content?.['application/json']?.examples
-    ?.invalidIdempotencyKey?.value?.errors?.idempotency_key?.[0] !==
-    'The idempotency key field format is invalid.'
-) {
-  contractErrors.push(
-    'Onboarding file upload must preserve its optional bounded idempotency key, 200 exact-replay, 201 creation, message-only 409 conflict, and 422 validation contracts.'
   )
 }
 
@@ -718,7 +791,6 @@ const employeeResourceProperties = [
   'bwr_status',
   'bwr_registered_at',
   'bwr_submission_date',
-  'bwr_notes',
   'gender',
   'birth_name',
   'previous_names',
@@ -733,7 +805,6 @@ const employeeResourceProperties = [
   'id_document_type',
   'id_document_number',
   'id_document_expiry',
-  'id_document_copy_deleted_at',
   'tax_id',
   'social_security_number',
   'status',
@@ -749,7 +820,6 @@ const employeeResourceProperties = [
   'work_permit_number',
   'work_permit_expiry',
   'work_permit_issued_by',
-  'work_permit_copy_deleted_at',
   'firearms_license_number',
   'firearms_license_expiry',
   'firearms_license_issued_by',
@@ -781,13 +851,12 @@ const employeeResourceProperties = [
   'onboarding_invitation',
   'user',
   'qualifications',
-  'documents',
   'created_at',
   'updated_at',
   'deleted_at',
 ]
 const conditionallyOmittedEmployeeProperties =
-  'addresses current_address id_document_number tax_id social_security_number health_insurance_number sachkunde_ihk_number work_permit_number firearms_license_number first_aid_cert_number residence_permit_number user qualifications documents'.split(
+  'addresses current_address id_document_number tax_id social_security_number health_insurance_number sachkunde_ihk_number work_permit_number firearms_license_number first_aid_cert_number residence_permit_number user qualifications'.split(
     ' '
   )
 const requiredEmployeeResourceProperties = employeeResourceProperties.filter(
@@ -802,7 +871,6 @@ const conditionallyLoadedEmployeeRelationships = [
   'current_address',
   'user',
   'qualifications',
-  'documents',
 ]
 const workPermitTypes = [
   'none',
@@ -833,13 +901,7 @@ const expectedEmployeeResourcePropertyShapes = {
   },
   id_document_number: { type: ['string', 'null'] },
   id_document_expiry: { type: ['string', 'null'], format: 'date' },
-  id_document_copy_deleted_at: {
-    $ref: '#/components/schemas/NullableApiTimestamp',
-  },
   work_permit_issued_by: { type: ['string', 'null'], maxLength: 255 },
-  work_permit_copy_deleted_at: {
-    $ref: '#/components/schemas/NullableApiTimestamp',
-  },
   work_permit_type: expectedWorkPermitTypeShape,
   firearms_license_number: { type: ['string', 'null'] },
   firearms_license_expiry: { type: ['string', 'null'], format: 'date' },
@@ -863,10 +925,6 @@ const expectedEmployeeResourcePropertyShapes = {
   qualifications: {
     type: 'array',
     items: { $ref: '#/components/schemas/EmployeeQualificationResource' },
-  },
-  documents: {
-    type: 'array',
-    items: { $ref: '#/components/schemas/EmployeeDocumentResource' },
   },
 }
 const actualEmployeeResourcePropertyShapes = Object.fromEntries(
@@ -1205,4 +1263,7 @@ if (contractErrors.length) {
 
 console.log(
   `Verified-endpoint presence guard OK (${operationKeys.size} operations).`
+)
+console.log(
+  `Staged personnel contract guard OK (${stagedPersonnelOperations.length} declarations for SecPal/api#3115).`
 )

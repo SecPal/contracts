@@ -178,17 +178,35 @@ test('rejects republication of the retired session logout alias', () => {
   assert.match(result.stderr, /session\/logout is retired/i)
 })
 
-test('requires the manual BWR status operation in the verified contract', () => {
-  const candidate = structuredClone(parsedContract)
-  delete candidate.paths['/employees/{employee}/bwr/status']
+test('requires the staged manual BWR declaration and rejects a live claim', () => {
+  const path = '/employees/{employee}/bwr/evidence'
+  const operation = parsedContract.paths[path]?.post
+  assert.equal(operation?.['x-activation-issue'], 'SecPal/api#3115')
 
-  const result = runGuard(yaml.dump(candidate))
+  const missing = structuredClone(parsedContract)
+  delete missing.paths[path].post
+  const missingResult = runGuard(yaml.dump(missing))
+  assert.equal(missingResult.status, 1, missingResult.stdout)
+  assert.match(missingResult.stderr, /staged personnel/)
 
-  assert.equal(result.status, 1, result.stdout)
-  assert.ok(
-    result.stderr.includes('PUT /employees/{employee}/bwr/status'),
-    result.stderr
-  )
+  const unqualified = structuredClone(parsedContract)
+  delete unqualified.paths[path].post['x-activation-issue']
+  const unqualifiedResult = runGuard(yaml.dump(unqualified))
+  assert.equal(unqualifiedResult.status, 1, unqualifiedResult.stdout)
+  assert.match(unqualifiedResult.stderr, /staged personnel/)
+})
+
+test('rejects retired personnel intake and raw destruction even with renamed parameters', () => {
+  for (const [method, path] of [
+    ['post', '/onboarding/submissions/{submissionId}/files'],
+    ['delete', '/employees/{employeeId}/documents/{documentId}'],
+  ]) {
+    const candidate = structuredClone(parsedContract)
+    candidate.paths[path] = { [method]: { operationId: 'retiredOperation' } }
+    const result = runGuard(yaml.dump(candidate))
+    assert.equal(result.status, 1, result.stdout)
+    assert.match(result.stderr, /retired personnel/)
+  }
 })
 
 test('rejects returning a BWR export operation or permission to the contract', () => {
@@ -213,7 +231,7 @@ test('rejects returning a BWR export operation or permission to the contract', (
   }
 
   const candidate = structuredClone(parsedContract)
-  candidate.paths['/employees/{employee}/bwr/status'].put.description =
+  candidate.paths['/employees/{employee}/bwr/evidence'].post.description =
     'Requires employees.export.'
   const result = runGuard(yaml.dump(candidate))
 
@@ -221,44 +239,94 @@ test('rejects returning a BWR export operation or permission to the contract', (
   assert.match(result.stderr, /employees\.export is retired/)
 })
 
-test('documents valid manual BWR report and status examples without permitting retired or misplaced fields', () => {
+test('validates BWR, work authorization and employment end examples', () => {
   const candidate = structuredClone(parsedContract)
-  const status = candidate.paths['/employees/{employee}/bwr/status']?.put
-  assert.ok(status, 'missing manual BWR status operation')
-  assert.deepEqual(status.security, [
-    { BearerAuth: [] },
-    { SessionAuth: [], CsrfToken: [] },
-  ])
-  const statusRequest = status.requestBody.content['application/json']
-  assert.deepEqual(statusRequest.examples.reported.value, { status: 'pending' })
-  assert.equal(statusRequest.examples.approved.value.bwr_id, '0001234')
-  Object.assign(statusRequest.examples, {
-    unknownStatus: { value: { status: 'not_registered' } },
-    numericId: { value: { status: 'active', bwr_id: 1234 } },
-    prematureId: { value: { status: 'pending', bwr_id: '0001234' } },
-    retiredFormat: { value: { status: 'pending', format: 'csv' } },
+  const media = (uri, type = 'application/json') =>
+    candidate.paths[uri].post.requestBody.content[type].examples
+  const bwr = media('/employees/{employee}/bwr/evidence')
+  const bwrUpload = bwr.uploadCompleted.value
+  const bwrDestruction = bwr.copyDestructionDeclared.value
+  const bwrRegistration = bwr.registrationObserved.value
+  assert.equal(bwrDestruction.kind, 'copy_destruction_declared')
+  assert.equal(bwrRegistration.bwr_id, '0001234')
+  Object.assign(bwr, {
+    encodedBwrCopy: { value: { ...bwrUpload, file: 'c3ludGhldGlj' } },
+    assertedActor: {
+      value: { ...bwrUpload, actor_membership_id: bwrUpload.reference },
+    },
+    mixedObservation: {
+      value: { ...bwrUpload, registration_state: 'active' },
+    },
+    unknownStatus: {
+      value: { ...bwrRegistration, registration_state: 'not_registered' },
+    },
+    numericBwrId: { value: { ...bwrRegistration, bwr_id: 1234 } },
+    prematureId: {
+      value: { ...bwrRegistration, registration_state: 'pending' },
+    },
+    unboundDestruction: {
+      value: {
+        kind: bwrDestruction.kind,
+        reference: bwrDestruction.reference,
+        observed_at: bwrDestruction.observed_at,
+      },
+    },
   })
-  const report =
+  const documents = media(
+    '/employees/{employee}/personnel-evidence',
+    'multipart/form-data'
+  )
+  const permit = documents.workAuthorization.value
+  Object.assign(documents, {
+    uploadCopy: { value: { ...permit, classification: 'bwr_upload' } },
+    missingPurpose: { value: { ...permit, approvals: [] } },
+    misplacedPurpose: { value: { ...permit, classification: 'identity' } },
+    assertedVisibility: { value: { ...permit, visible_to_employee: true } },
+    unreviewedHealth: {
+      value: {
+        ...permit,
+        classification: 'health',
+        approvals: [
+          {
+            rule: 'reviewed_purpose',
+            rule_version: 'example.v1',
+            legal_basis: 'Example only',
+            applicability_reference: bwrUpload.reference,
+            source_reviewed_on: '2026-11-29',
+            review_due_at: '2027-02-15T10:00:00Z',
+          },
+        ],
+      },
+    },
+  })
+  const end = media(
+    '/employees/{employee}/employment-periods/{period}/end-decisions'
+  )
+  end.missingValidatedReceipt = {
+    value: {
+      ...end.firstDecision.value,
+      observations: [end.firstDecision.value.observations[0]],
+    },
+  }
+  const patch =
     candidate.paths['/employees/{employee}'].patch.requestBody.content[
       'application/json'
     ]
-  report.examples.misplacedStatus = { value: { bwr_status: 'pending' } }
-  const create =
-    candidate.paths['/employees'].post.requestBody.content['application/json']
-  create.examples = {
-    misplacedReportDate: {
+  patch.examples = {
+    misplacedReportDate: { value: { bwr_submission_date: '2026-11-27' } },
+  }
+  candidate.paths['/onboarding/submissions'].post.requestBody.content[
+    'application/json'
+  ].examples = {
+    encodedOnboardingCopy: {
       value: {
-        first_name: 'Alex',
-        last_name: 'Example',
-        date_of_birth: '1990-02-15',
-        email: 'alex@example.secpal.dev',
-        status: 'pre_contract',
-        bwr_submission_date: '2026-11-27',
+        form_template_id: bwrUpload.reference,
+        form_data: { id_document_copy: 'c3ludGhldGlj' },
       },
     },
   }
 
-  const directory = mkdtempSync(join(tmpdir(), 'employee-bwr-'))
+  const directory = mkdtempSync(join(tmpdir(), 'personnel-examples-'))
   try {
     const file = join(directory, 'openapi.yaml')
     const config = join(directory, 'redocly.yaml')
@@ -275,19 +343,35 @@ test('documents valid manual BWR report and status examples without permitting r
     const diagnostics = result.stdout + result.stderr
     assert.equal(result.status, 1, diagnostics)
     for (const name of [
+      'encodedBwrCopy',
+      'assertedActor',
+      'mixedObservation',
       'unknownStatus',
-      'numericId',
+      'numericBwrId',
       'prematureId',
-      'retiredFormat',
-      'misplacedStatus',
+      'unboundDestruction',
+      'uploadCopy',
+      'missingPurpose',
+      'misplacedPurpose',
+      'assertedVisibility',
+      'unreviewedHealth',
+      'missingValidatedReceipt',
       'misplacedReportDate',
+      'encodedOnboardingCopy',
     ]) {
       assert.ok(
         diagnostics.includes('examples/' + name + '/value'),
         diagnostics
       )
     }
-    for (const name of ['reported', 'approved', 'reportDate']) {
+    for (const name of [
+      'uploadCompleted',
+      'copyDestructionDeclared',
+      'registrationObserved',
+      'workAuthorization',
+      'firstDecision',
+      'correction',
+    ]) {
       assert.ok(
         !diagnostics.includes('examples/' + name + '/value'),
         diagnostics
@@ -496,207 +580,42 @@ test('rejects omission of public invitation proof consumption', () => {
   )
 })
 
-test('documents onboarding file upload idempotency', () => {
-  const upload =
-    parsedContract.paths['/onboarding/submissions/{submission}/files'].post
-  const request =
-    parsedContract.components.schemas.UploadOnboardingSubmissionFileRequest
-  const idempotencyKey = request.properties.idempotency_key
-  const conflict =
-    parsedContract.components.responses.OnboardingUploadIdempotencyConflict
-  const validation =
-    parsedContract.components.responses.OnboardingUploadMissingDocumentSubtype
-
-  assert.equal(
-    upload.requestBody.content['multipart/form-data'].schema.$ref,
-    '#/components/schemas/UploadOnboardingSubmissionFileRequest'
-  )
-  assert.equal(request.required.includes('idempotency_key'), false)
-  assert.deepEqual(
-    {
-      type: idempotencyKey.type,
-      minLength: idempotencyKey.minLength,
-      maxLength: idempotencyKey.maxLength,
-      pattern: idempotencyKey.pattern,
+test('keeps personnel content, mutations and generic onboarding distinct', () => {
+  const evidence = '/employees/{employee}/personnel-evidence/{evidence}'
+  for (const mutate of [
+    (candidate) => (candidate.paths[evidence + '/download'].get.security = []),
+    (candidate) =>
+      delete candidate.paths[evidence + '/content'].get.responses['200']
+        .headers['Cache-Control'],
+    (candidate) => {
+      candidate.paths[evidence] = {
+        delete: { operationId: 'deleteEvidence' },
+      }
     },
-    {
-      type: 'string',
-      minLength: 32,
-      maxLength: 64,
-      pattern: '^[A-Za-z0-9_-]+$',
-    }
-  )
-  assert.match(upload.description, /exact retry/i)
-  assert.match(upload.description, /tenant-scoped/i)
-  assert.match(upload.description, /after an attachment is deleted/i)
-  assert.match(upload.description, /idempotency key remains reserved/i)
-  assert.equal(
-    upload.responses['200'].content['application/json'].schema.$ref,
-    '#/components/schemas/OnboardingSubmissionFileUploadResponse'
-  )
-  assert.equal(
-    upload.responses['201'].content['application/json'].schema.$ref,
-    '#/components/schemas/OnboardingSubmissionFileUploadResponse'
-  )
-  assert.equal(
-    upload.responses['409'].$ref,
-    '#/components/responses/OnboardingUploadIdempotencyConflict'
-  )
-  assert.equal(
-    upload.responses['422'].$ref,
-    '#/components/responses/OnboardingUploadMissingDocumentSubtype'
-  )
-  assert.match(conflict.description, /different upload/i)
-  assert.match(
-    conflict.description,
-    /reserved after its attachment was deleted/i
-  )
-  assert.equal(
-    conflict.content['application/json'].schema.$ref,
-    '#/components/schemas/SimpleMessageResponse'
-  )
-  assert.deepEqual(conflict.content['application/json'].example, {
-    message:
-      'The upload idempotency key was already used for a different upload.',
-  })
-  assert.equal(
-    validation.description,
-    'Validation Error - Invalid onboarding upload request'
-  )
-  assert.deepEqual(
-    validation.content['application/json'].examples.invalidIdempotencyKey,
-    {
-      summary: '`idempotency_key` does not meet the bounded key contract',
-      value: {
-        message: 'The given data was invalid.',
-        errors: {
-          idempotency_key: ['The idempotency key field format is invalid.'],
+    (candidate) =>
+      (candidate.paths[evidence + '/holds'].post.security = [
+        { BearerAuth: [] },
+        { SessionAuth: [] },
+      ]),
+    (candidate) =>
+      delete candidate.paths[evidence + '/erasure-requests'].post.responses[
+        '409'
+      ],
+    (candidate) =>
+      (candidate.paths[evidence + '/corrections'].post.requestBody.content = {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/PersonnelEvidenceWrite' },
         },
-      },
-    }
-  )
-})
-
-test('rejects onboarding file upload idempotency regressions', () => {
-  const mutations = [
-    {
-      invariant: 'idempotency key remains present',
-      apply(candidate) {
-        delete candidate.components.schemas
-          .UploadOnboardingSubmissionFileRequest.properties.idempotency_key
-      },
-    },
-    {
-      invariant: 'idempotency key remains optional',
-      apply(candidate) {
-        candidate.components.schemas.UploadOnboardingSubmissionFileRequest.required.push(
-          'idempotency_key'
-        )
-      },
-    },
-    {
-      invariant: 'idempotency key retains its lower bound',
-      apply(candidate) {
-        candidate.components.schemas.UploadOnboardingSubmissionFileRequest.properties.idempotency_key.minLength = 31
-      },
-    },
-    {
-      invariant: 'idempotency key retains its upper bound',
-      apply(candidate) {
-        candidate.components.schemas.UploadOnboardingSubmissionFileRequest.properties.idempotency_key.maxLength = 65
-      },
-    },
-    {
-      invariant: 'idempotency key retains its bounded alphabet',
-      apply(candidate) {
-        candidate.components.schemas.UploadOnboardingSubmissionFileRequest.properties.idempotency_key.pattern =
-          '^.*$'
-      },
-    },
-    {
-      invariant: 'exact retries retain the upload response shape',
-      apply(candidate) {
-        candidate.paths[
-          '/onboarding/submissions/{submission}/files'
-        ].post.responses['200'].content['application/json'].schema.$ref =
-          '#/components/schemas/SimpleMessageResponse'
-      },
-    },
-    {
-      invariant: 'new uploads retain the upload response shape',
-      apply(candidate) {
-        candidate.paths[
-          '/onboarding/submissions/{submission}/files'
-        ].post.responses['201'].content['application/json'].schema.$ref =
-          '#/components/schemas/SimpleMessageResponse'
-      },
-    },
-    {
-      invariant: 'key reuse retains its dedicated conflict response',
-      apply(candidate) {
-        candidate.paths[
-          '/onboarding/submissions/{submission}/files'
-        ].post.responses['409'].$ref = '#/components/responses/Conflict'
-      },
-    },
-    {
-      invariant: 'key reuse remains a message-only response',
-      apply(candidate) {
-        candidate.components.responses.OnboardingUploadIdempotencyConflict.content[
-          'application/json'
-        ].schema.$ref = '#/components/schemas/Error'
-      },
-    },
-    {
-      invariant: 'key reuse retains the runtime message',
-      apply(candidate) {
-        candidate.components.responses.OnboardingUploadIdempotencyConflict.content[
-          'application/json'
-        ].example.message = 'Conflict.'
-      },
-    },
-    {
-      invariant: 'deleted-key reuse remains documented as a conflict',
-      apply(candidate) {
-        candidate.components.responses.OnboardingUploadIdempotencyConflict.description =
-          'Conflict - The tenant-scoped idempotency key already represents a different upload'
-      },
-    },
-    {
-      invariant:
-        'invalid idempotency keys retain the upload validation response',
-      apply(candidate) {
-        candidate.paths[
-          '/onboarding/submissions/{submission}/files'
-        ].post.responses['422'].$ref = '#/components/responses/ValidationError'
-      },
-    },
-    {
-      invariant: 'upload validation covers all invalid upload fields',
-      apply(candidate) {
-        candidate.components.responses.OnboardingUploadMissingDocumentSubtype.description =
-          'Validation Error - Missing onboarding upload document subtype'
-      },
-    },
-    {
-      invariant: 'invalid idempotency keys retain a validation example',
-      apply(candidate) {
-        delete candidate.components.responses
-          .OnboardingUploadMissingDocumentSubtype.content['application/json']
-          .examples.invalidIdempotencyKey
-      },
-    },
-  ]
-
-  for (const { invariant, apply } of mutations) {
+      }),
+  ]) {
     const candidate = structuredClone(parsedContract)
-    apply(candidate)
-
+    mutate(candidate)
     const result = runGuard(yaml.dump(candidate))
-
-    assert.notEqual(result.status, 0, `${invariant}: ${result.stdout}`)
-    assert.match(result.stderr, /onboarding file upload/i, invariant)
+    assert.equal(result.status, 1, result.stdout)
+    assert.match(result.stderr, /staged personnel/)
   }
+  assert.ok(parsedContract.paths['/onboarding/submissions'].post)
+  assert.ok(parsedContract.paths['/onboarding/submissions/{submission}'].patch)
 })
 
 test('documents the current-password step-up for passkey enrollment', () => {

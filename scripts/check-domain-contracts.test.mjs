@@ -3116,22 +3116,24 @@ test('guard rejects stale OU-based employee subresource access', () => {
   const candidate = structuredClone(contract)
   candidate.paths['/employees/{employee}/qualifications'].post.description =
     'Users with organizational scopes see employees in their allowed units.'
-  candidate.paths['/employees/{employee}/documents'].get.description =
+  candidate.paths['/employees/{employee}/personnel-evidence'].get.description =
     'Scoped managers see employee documents.'
 
   const result = runGuard(candidate)
 
   assert.notEqual(result.status, 0, result.stdout)
   assert.match(result.stderr, /employee qualification authorization/)
-  assert.match(result.stderr, /employee document authorization/)
+  assert.match(result.stderr, /personnel evidence authorization/)
 })
 
 test('guard rejects missing or invented employee self-service exceptions', () => {
   const candidate = structuredClone(contract)
-  candidate.paths['/employees/{employee}/documents'].get.description =
-    candidate.paths['/employees/{employee}/documents'].get.description.replace(
-      /\n\n\*\*Self-service:\*\*.*?(?=\n\n)/s,
-      ''
+  candidate.paths['/employees/{employee}/personnel-evidence'].get.description =
+    candidate.paths[
+      '/employees/{employee}/personnel-evidence'
+    ].get.description.replace(
+      'with an explicit own-metadata grant',
+      'through their job title'
     )
   candidate.paths['/employees/{employee}/qualifications'].post.description +=
     '\n\n**Self-service:** requires an explicitly granted permission with effective linked Employee scope.'
@@ -3140,7 +3142,7 @@ test('guard rejects missing or invented employee self-service exceptions', () =>
 
   assert.notEqual(result.status, 0, result.stdout)
   assert.match(result.stderr, /employee qualification authorization/)
-  assert.match(result.stderr, /employee document authorization/)
+  assert.match(result.stderr, /personnel evidence authorization/)
 })
 
 test('guard rejects unmodeled employee subresource operations', () => {
