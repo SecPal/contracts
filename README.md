@@ -34,6 +34,19 @@ status separately. The generic Employee update no longer records the BWR
 report date. The generic onboarding attachment endpoint is retired. Approved
 structured onboarding forms and review still have their own operations.
 
+The coordinated activation also retires the standalone onboarding account
+bootstrap and the invitation flag on Employee creation. Issue invitations
+through `POST /invitations`. Use the canonical acceptance or registration
+operation and submit `employee_proof` only when establishing a new Employee
+linkage. The intended existing User must authenticate before accepting. The
+server evaluates the proof against the Employee bound to the invitation.
+
+The old Customer, Site and self-service assignment routes and embedded grant
+projections are retired. Read and manage explicit Access Assignments through
+the membership operations. Customer-establishment relationships remain
+available under their own authorization. Personnel content and download
+responses require `Cache-Control: no-store` and may also include `private`.
+
 ## Validate locally
 
 With Node.js 26 and npm:

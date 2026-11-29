@@ -82,8 +82,6 @@ tags:
     description: Site management endpoints and site-related nested resources.
   - name: Establishments
     description: Flat organizational establishments within the active Tenant.
-  - name: Assignments
-    description: Customer, site, and self-service assignment operations.
   - name: Access Control
     description: >-
       Tenant-local membership access assignments and delegated invitations. Every operation requires an active
@@ -2198,7 +2196,7 @@ components:
           maxLength: 254
         employee_id:
           $ref: '#/components/schemas/IdentityIdentifier'
-          description: Optional tenant-local Employee link, subject to separate authorization and validity checks.
+          description: Exact Employee in the active Tenant. Setting this field requires explicit authority to establish the linkage, in addition to invitation issuance and delegation of every planned grant.
         grants:
           type: array
           uniqueItems: true
@@ -2210,6 +2208,42 @@ components:
             grants:
               minItems: 1
 
+    EmployeeLinkProof:
+      type: object
+      additionalProperties: false
+      required: [first_name, last_name, date_of_birth]
+      description: >-
+        Required by the server when accepting an invitation would establish a new Employee linkage.
+        The server compares these values with the exact tenant-local Employee record bound at issuance,
+        using the approved name-matching policy and exact date of birth. These values never update
+        the Employee record or serve as authorization. Omit them for an ordinary invitation or an
+        unchanged, previously verified linkage. The server uses the values only for verification
+        and does not retain them in the invitation or echo them in responses.
+      properties:
+        first_name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        last_name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        date_of_birth:
+          type: string
+          format: date
+          description: Calendar date in YYYY-MM-DD form. Must be a past date.
+
+    AcceptInvitedIdentityRequest:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token:
+          $ref: '#/components/schemas/IdentityOperationToken'
+        employee_proof:
+          $ref: '#/components/schemas/EmployeeLinkProof'
+          writeOnly: true
+
     RegisterInvitedIdentityRequest:
       type: object
       additionalProperties: false
@@ -2220,9 +2254,13 @@ components:
         name:
           type: string
           minLength: 1
+          description: Display name for the new global User. This value is independent of Employee proof.
         password:
           type: string
           format: password
+        employee_proof:
+          $ref: '#/components/schemas/EmployeeLinkProof'
+          writeOnly: true
 
     IdentityRequestAccepted:
       type: object
@@ -3306,17 +3344,12 @@ components:
       description: |
         Official employee lifecycle status.
 
-        - `applicant`: candidate record; onboarding invitation is not available yet.
-        - `pre_contract`: contract preparation phase; onboarding invitation and onboarding portal access are allowed.
+        - `applicant`: candidate record.
+        - `pre_contract`: contract preparation phase with structured onboarding.
         - `active`: actively employed.
         - `on_leave`: temporarily absent while still employed.
         - `terminated`: employment ended.
       enum: [applicant, pre_contract, active, on_leave, terminated]
-
-    EmployeeInvitableStatus:
-      type: string
-      description: Employee status that may receive an onboarding invitation.
-      enum: [pre_contract]
 
     EmployeeCreateRequest:
       type: object
@@ -3404,10 +3437,6 @@ components:
           maxLength: 255
         status:
           $ref: '#/components/schemas/EmployeeStatus'
-        send_invitation:
-          type: boolean
-          default: false
-          description: If true, sends the onboarding invitation immediately after employee creation, subject to server-side validation rules for the employee's status.
         health_insurance_type:
           type: [string, 'null']
           enum: [public, private, foreign]
@@ -3594,39 +3623,6 @@ components:
         data:
           $ref: '#/components/schemas/Employee'
 
-    EmployeeOnboardingInvitation:
-      type: object
-      required:
-        - status
-      properties:
-        status:
-          type: string
-          enum: [not_requested, sent, created_not_sent, failed]
-        available:
-          type: boolean
-          description: Whether an onboarding invitation may currently be requested for this employee.
-          example: false
-        eligible_statuses:
-          type: array
-          description: Employee statuses that are allowed to receive onboarding invitations.
-          items:
-            $ref: '#/components/schemas/EmployeeInvitableStatus'
-          example: [pre_contract]
-        rule_message:
-          type: [string, 'null']
-          description: Human-readable explanation of the onboarding invitation rule for the current employee status.
-          example: Onboarding invitations are only available while the employee is in pre_contract status.
-        requested_at:
-          $ref: '#/components/schemas/NullableApiTimestamp'
-        token_created_at:
-          $ref: '#/components/schemas/NullableApiTimestamp'
-        mail_sent_at:
-          $ref: '#/components/schemas/NullableApiTimestamp'
-        mail_failed_at:
-          $ref: '#/components/schemas/NullableApiTimestamp'
-        failure_reason:
-          type: [string, 'null']
-
     EmployeeCollectionResponse:
       type: object
       required:
@@ -3750,7 +3746,6 @@ components:
         - onboarding_started_at
         - onboarding_completed_at
         - onboarding_workflow
-        - onboarding_invitation
         - created_at
         - updated_at
         - deleted_at
@@ -3993,8 +3988,6 @@ components:
           description: >-
             Explicit workflow state block. `onboarding_completed` signals dossier completeness;
             `onboarding_workflow.status = ready_for_activation` signals activation readiness.
-        onboarding_invitation:
-          $ref: '#/components/schemas/EmployeeOnboardingInvitation'
         user:
           anyOf:
             - $ref: '#/components/schemas/EmployeeUserSummary'
@@ -4046,8 +4039,8 @@ components:
       description: |
         Canonical onboarding workflow state for a pre-contract employee.
 
-        - `invited`: invitation sent, account not yet initialized.
-        - `account_initialized`: employee completed account bootstrap.
+        - `invited`: an invitation to join the Tenant has been sent.
+        - `account_initialized`: the Employee has a linked account for onboarding.
         - `in_progress`: employee is actively filling out the dossier.
         - `submitted_for_review`: dossier submitted and awaiting HR review.
         - `changes_requested`: HR requested changes before the dossier can be approved.
@@ -4078,85 +4071,6 @@ components:
             - $ref: '#/components/schemas/OnboardingWorkflowStatus'
             - type: 'null'
           example: invited
-
-    OnboardingTokenValidationResponse:
-      type: object
-      description: |
-        Minimal response returned when a valid onboarding token is presented.
-
-        Intentionally does NOT echo any personal data (first name, last name, email)
-        about the invitee. Anyone in possession of the magic link can call this endpoint;
-        leaking identity attributes here would turn the link into an information-disclosure
-        primitive. The actual identity proof happens at POST /onboarding/complete, which
-        requires the invitee to additionally know their date of birth and full name.
-      required:
-        - data
-      additionalProperties: false
-      properties:
-        data:
-          type: object
-          required:
-            - valid
-          additionalProperties: false
-          properties:
-            valid:
-              type: boolean
-              const: true
-              description: Always `true` when the response is 200. Lets clients render a "you may continue" state without exposing employee fields.
-              example: true
-
-    OnboardingCompleteRequest:
-      type: object
-      description: |
-        Public onboarding completion payload accepted by the runtime endpoint.
-
-        The invitee must additionally prove knowledge of `date_of_birth` and a name that
-        is similar enough to the HR record. Any identity-verification failure (wrong
-        date of birth, name too different, or both) is reported with a single generic
-        `422 { "message": "…" }` and no `errors` payload, so the response cannot be used
-        as an oracle to enumerate individual fields.
-
-        **Single-shot policy.** A failed identity proof permanently revokes the magic
-        link: the same `token` cannot be reused, not even with corrected details, and
-        subsequent calls return the standard "invalid or expired" response. The
-        legitimate invitee must request a fresh invitation from HR. This deliberately
-        rules out guessing — anyone who does not know their own date of birth and name
-        is, by definition, not the intended recipient.
-      required:
-        - token
-        - email
-        - password
-        - first_name
-        - last_name
-        - date_of_birth
-      properties:
-        token:
-          type: string
-          description: One-time onboarding token from the invitation email.
-        email:
-          type: string
-          format: email
-          description: Email address from the invitation link.
-        password:
-          type: string
-          format: password
-          description: Initial account password.
-        first_name:
-          type: string
-          maxLength: 255
-        last_name:
-          type: string
-          maxLength: 255
-        date_of_birth:
-          type: string
-          format: date
-          description: |
-            Invitee's date of birth in ISO-8601 `YYYY-MM-DD` form. Must be a past date
-            (today and future dates are rejected at input-validation with a
-            field-scoped `422 errors.date_of_birth`). When the format is valid but the
-            value does not match the HR-maintained record, the request fails with a
-            single generic `422 { "message": "…" }` (no `errors` key).
-          example: '1990-04-15'
 
     OnboardingStepsResponse:
       type: object
@@ -4479,55 +4393,6 @@ components:
                     type: string
                   description:
                     type: [string, 'null']
-
-    OnboardingCompleteResponse:
-      type: object
-      description: Response returned when the public onboarding completion endpoint succeeds.
-      required:
-        - message
-        - data
-      properties:
-        message:
-          type: string
-          example: Onboarding completed successfully. Welcome to SecPal!
-        data:
-          type: object
-          required:
-            - user
-            - employee
-          properties:
-            user:
-              type: object
-              required:
-                - id
-                - email
-                - name
-              properties:
-                id:
-                  type: string
-                  format: uuid
-                email:
-                  type: string
-                  format: email
-                name:
-                  type: string
-            employee:
-              type: object
-              required:
-                - id
-                - first_name
-                - last_name
-                - status
-              properties:
-                id:
-                  type: string
-                  format: uuid
-                first_name:
-                  type: string
-                last_name:
-                  type: string
-                status:
-                  $ref: '#/components/schemas/EmployeeStatus'
 
     OnboardingFormTemplateResponse:
       type: object
@@ -6563,8 +6428,6 @@ components:
           $ref: '#/components/schemas/NonNegativeRelationshipCount'
         sites:
           $ref: '#/components/schemas/CustomerSitesRelationship'
-        assignments:
-          $ref: '#/components/schemas/CustomerAssignmentsRelationship'
         customer_establishments:
           $ref: '#/components/schemas/CustomerEstablishmentRelationship'
         created_at:
@@ -6593,12 +6456,6 @@ components:
       description: Sites visible to the current caller, emitted only when the `sites` relationship is eager loaded; omitted otherwise.
       items:
         $ref: '#/components/schemas/Site'
-
-    CustomerAssignmentsRelationship:
-      type: array
-      description: Customer assignments emitted only when the `assignments` relationship is eager loaded; omitted otherwise.
-      items:
-        $ref: '#/components/schemas/EmbeddedCustomerAssignment'
 
     CustomerEstablishmentRelationship:
       type: array
@@ -7055,7 +6912,6 @@ components:
         customer_establishments:
           $ref: '#/components/schemas/CustomerEstablishmentRelationship'
         sites: false
-        assignments: false
         sites_count: false
       x-validation-examples:
         accepted:
@@ -7067,10 +6923,6 @@ components:
             value:
               customer_establishments: []
               sites: []
-          - name: Assignments relationship is not part of the committed projection
-            value:
-              customer_establishments: []
-              assignments: []
           - name: Site count is not part of the committed projection
             value:
               customer_establishments: []
@@ -7688,10 +7540,6 @@ components:
           example: '2025-12-31'
         customer:
           $ref: '#/components/schemas/SiteCustomerRelationship'
-        assignments:
-          $ref: '#/components/schemas/SiteAssignmentsRelationship'
-        assigned_users_count:
-          $ref: '#/components/schemas/NonNegativeRelationshipCount'
         cost_centers_count:
           $ref: '#/components/schemas/NonNegativeRelationshipCount'
         is_expired:
@@ -7722,12 +7570,6 @@ components:
       description: Customer emitted only when the `customer` relationship is eager loaded; omitted otherwise.
       allOf:
         - $ref: '#/components/schemas/Customer'
-
-    SiteAssignmentsRelationship:
-      type: array
-      description: Site assignments emitted only when the `assignments` relationship is eager loaded; omitted otherwise.
-      items:
-        $ref: '#/components/schemas/EmbeddedSiteAssignment'
 
     SiteCreateRequest:
       type: object
@@ -7873,238 +7715,6 @@ components:
             resulting:
               customer_id: '550e8400-e29b-41d4-a716-446655440000'
               establishment_id: '780e8400-e29b-41d4-a716-446655440001'
-
-    AssignmentUser:
-      type: object
-      additionalProperties: false
-      description: Minimal user data embedded in assignment responses. Historical assignments preserve this property with a null value after user deletion.
-      required:
-        - id
-        - name
-        - email
-      properties:
-        id:
-          type: string
-          format: uuid
-        name:
-          type: string
-        email:
-          type: string
-          format: email
-
-    EmbeddedCustomerAssignment:
-      type: object
-      additionalProperties: false
-      description: Customer assignment embedded by CustomerResource. The user relationship is eager loaded by customer list and detail endpoints and is null for preserved history after user deletion.
-      required:
-        - id
-        - customer_id
-        - user_id
-        - role
-        - valid_from
-        - valid_until
-        - notes
-        - is_active
-        - user
-        - created_at
-        - updated_at
-      properties:
-        id:
-          type: string
-          format: uuid
-          description: Unique assignment identifier
-          example: '880e8400-e29b-41d4-a716-446655440000'
-        customer_id:
-          type: string
-          format: uuid
-          description: Customer being assigned
-          example: '550e8400-e29b-41d4-a716-446655440000'
-        user_id:
-          type: [string, 'null']
-          format: uuid
-          description: Assigned user identifier. Null when the user was deleted but assignment history is preserved.
-        role:
-          type: string
-          maxLength: 100
-          example: 'Key Account Manager'
-        valid_from:
-          type: [string, 'null']
-          format: date
-        valid_until:
-          type: [string, 'null']
-          format: date
-        notes:
-          type: [string, 'null']
-        is_active:
-          type: boolean
-        user:
-          anyOf:
-            - $ref: '#/components/schemas/AssignmentUser'
-            - type: 'null'
-        created_at:
-          $ref: '#/components/schemas/ApiTimestamp'
-        updated_at:
-          $ref: '#/components/schemas/ApiTimestamp'
-
-    EmbeddedSiteAssignment:
-      type: object
-      additionalProperties: false
-      description: Site assignment embedded by SiteResource. The user relationship is eager loaded by site list and detail endpoints and is null for preserved history after user deletion.
-      required:
-        - id
-        - site_id
-        - user_id
-        - role
-        - valid_from
-        - valid_until
-        - notes
-        - is_active
-        - user
-        - created_at
-        - updated_at
-      properties:
-        id:
-          type: string
-          format: uuid
-          description: Unique assignment identifier
-          example: 'aa0e8400-e29b-41d4-a716-446655440000'
-        site_id:
-          type: string
-          format: uuid
-          description: Site being assigned
-          example: '660e8400-e29b-41d4-a716-446655440000'
-        user_id:
-          type: [string, 'null']
-          format: uuid
-          description: Assigned user identifier. Null when the user was deleted but assignment history is preserved.
-        role:
-          type: string
-          maxLength: 100
-          example: 'Site Manager'
-        valid_from:
-          type: [string, 'null']
-          format: date
-        valid_until:
-          type: [string, 'null']
-          format: date
-        notes:
-          type: [string, 'null']
-        is_active:
-          type: boolean
-        user:
-          anyOf:
-            - $ref: '#/components/schemas/AssignmentUser'
-            - type: 'null'
-        created_at:
-          $ref: '#/components/schemas/ApiTimestamp'
-        updated_at:
-          $ref: '#/components/schemas/ApiTimestamp'
-
-    CustomerAssignment:
-      type: object
-      additionalProperties: false
-      description: Customer assignment returned by the dedicated assignment endpoints. User and customer relationships are eager loaded; user is null for preserved history after user deletion.
-      required:
-        - id
-        - role
-        - is_active
-        - valid_from
-        - valid_until
-        - notes
-        - user
-        - customer
-        - created_at
-        - updated_at
-      properties:
-        id:
-          type: string
-          format: uuid
-          description: Unique assignment identifier
-          example: '880e8400-e29b-41d4-a716-446655440000'
-        role:
-          type: string
-          maxLength: 100
-          description: Flexible role name (e.g., "Key Account Manager", "Billing Contact")
-          example: 'Key Account Manager'
-        is_active:
-          type: boolean
-        valid_from:
-          type: [string, 'null']
-          format: date
-          description: Assignment start date
-          example: '2025-01-01'
-        valid_until:
-          type: [string, 'null']
-          format: date
-          description: Assignment end date
-          example: '2025-12-31'
-        notes:
-          type: [string, 'null']
-          description: Optional assignment notes
-          example: 'Primary contact for escalations'
-        user:
-          anyOf:
-            - $ref: '#/components/schemas/AssignmentUser'
-            - type: 'null'
-        customer:
-          $ref: '#/components/schemas/Customer'
-        created_at:
-          $ref: '#/components/schemas/ApiTimestamp'
-        updated_at:
-          $ref: '#/components/schemas/ApiTimestamp'
-
-    SiteAssignment:
-      type: object
-      additionalProperties: false
-      description: Site assignment returned by the dedicated assignment endpoints. User and site relationships are eager loaded; user is null for preserved history after user deletion.
-      required:
-        - id
-        - role
-        - is_active
-        - valid_from
-        - valid_until
-        - notes
-        - user
-        - site
-        - created_at
-        - updated_at
-      properties:
-        id:
-          type: string
-          format: uuid
-          description: Unique assignment identifier
-          example: 'aa0e8400-e29b-41d4-a716-446655440000'
-        role:
-          type: string
-          maxLength: 100
-          description: Flexible role name (e.g., "Site Manager", "Account Manager")
-          example: 'Site Manager'
-        is_active:
-          type: boolean
-        valid_from:
-          type: [string, 'null']
-          format: date
-          description: Assignment start date
-          example: '2025-01-01'
-        valid_until:
-          type: [string, 'null']
-          format: date
-          description: Assignment end date
-          example: '2025-12-31'
-        notes:
-          type: [string, 'null']
-          description: Optional assignment notes
-          example: 'On-site presence required'
-        user:
-          anyOf:
-            - $ref: '#/components/schemas/AssignmentUser'
-            - type: 'null'
-        site:
-          $ref: '#/components/schemas/Site'
-        created_at:
-          $ref: '#/components/schemas/ApiTimestamp'
-        updated_at:
-          $ref: '#/components/schemas/ApiTimestamp'
 
     CostCenter:
       type: object
@@ -9025,6 +8635,14 @@ components:
       schema:
         type: string
         const: no-store
+
+    PersonnelEvidenceCacheControl:
+      description: Forbid storage by all caches. The additional private directive is allowed.
+      required: true
+      schema:
+        type: string
+        pattern: '^(?:no-store(?:[ \t]*,[ \t]*private)?|private[ \t]*,[ \t]*no-store)$'
+      example: no-store, private
 
   securitySchemes:
     BearerAuth:
@@ -10891,11 +10509,14 @@ paths:
       summary: Invite someone to the active tenant
       description: |
         Require explicit invitation rights in the active tenant and separate delegated authority
-        for every proposed grant. An invitation creates no membership or permission before
-        acceptance. Deliver application-origin links to the intended mailbox. The response
-        does not disclose whether the mailbox matches an existing identity.
+        for every proposed grant. If supplied, bind the exact tenant-local Employee at issuance
+        and require separate authorization to establish the linkage. An invitation creates no
+        membership or permission before acceptance. Deliver application-origin links to the
+        intended mailbox. The response does not disclose whether the mailbox matches an
+        existing identity.
       operationId: inviteTenantMember
       tags: [Access Control]
+      x-activation-issue: SecPal/api#3115
       security:
         - BearerAuth: []
         - SessionAuth: []
@@ -10906,6 +10527,25 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/InviteMemberRequest'
+            examples:
+              ordinaryInvitation:
+                summary: Invite a member with one explicitly delegated grant
+                value:
+                  email: new.member@secpal.dev
+                  grants:
+                    - right:
+                        kind: permission
+                        name: customers.read
+                      scopes:
+                        - kind: tenant
+                      valid_from: '2027-01-15T10:00:00Z'
+                      valid_until: null
+              employeeInvitation:
+                summary: Invite an Employee with a valid employment membership basis
+                value:
+                  email: new.employee@secpal.dev
+                  employee_id: '550e8400-e29b-41d4-a716-446655440000'
+                  grants: []
       responses:
         '202':
           $ref: '#/components/responses/IdentityRequestAccepted'
@@ -10926,12 +10566,21 @@ paths:
       description: |
         Require both the unexpired, single-use invitation verifier and authentication as
         the intended existing User. No active membership in the invited tenant is needed
-        yet. Revalidate the tenant, any Employee link, delegable rights, targets and validity
-        on consumption. Commit acceptance, membership, and authorized grants atomically.
-        A current or future valid basis must remain for the resulting membership.
-        Account mismatch, replay, and stale proof share one neutral outcome.
+        yet. Revalidate the tenant, issuer authority, Employee eligibility and linkage uniqueness,
+        planned grants, targets and validity on consumption. An unchanged, previously verified
+        linkage requires no new personal proof. A new linkage requires proof against the bound
+        Employee, irrespective of the global account name. An existing linkage cannot be replaced
+        or transferred by accepting an invitation. Acceptance, membership and authorized grants
+        commit atomically. A current or future valid basis must remain and proof alone grants no access.
+
+        An incorrect personal proof from the authenticated intended User on an otherwise eligible
+        attempt permanently invalidates the invitation and operation. Invalid tokens, account
+        mismatch, malformed requests and missing or invalid authoritative Employee data do not
+        invalidate the invitation. Unavailable acceptance shares one neutral outcome without
+        disclosure of which value failed or whether an Employee record exists.
       operationId: acceptMembershipInvitation
       tags: [Authentication]
+      x-activation-issue: SecPal/api#3115
       security:
         - BearerAuth: []
         - SessionAuth: []
@@ -10943,7 +10592,20 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ConsumeIdentityOperation'
+              $ref: '#/components/schemas/AcceptInvitedIdentityRequest'
+            examples:
+              ordinary:
+                summary: Accept with the intended account and invitation token
+                value:
+                  token: synthetic-invitation-verifier
+              newEmployeeLink:
+                summary: Accept an invitation that establishes an Employee linkage
+                value:
+                  token: synthetic-invitation-verifier
+                  employee_proof:
+                    first_name: Erika
+                    last_name: Musterfrau
+                    date_of_birth: '1990-04-15'
       responses:
         '204':
           description: Invitation accepted. Refresh the caller's membership context.
@@ -10963,12 +10625,21 @@ paths:
       summary: Register a new identity by invitation
       description: |
         Require the unexpired, single-use mailbox proof from the intended invitation.
-        Derive the address and tenant from the invitation, then revalidate the tenant,
-        any Employee link, planned grants and retained membership basis. Atomically consume
-        the proof, reserve global address ownership, and create User, membership and authorized
-        grants. Races, expiry, replay and unavailable registration share one neutral outcome.
+        Derive the address, tenant and any intended Employee from the invitation. Revalidate
+        the tenant, issuer authority, Employee eligibility and linkage uniqueness, planned
+        grants, targets and retained membership basis. Require successful personal proof
+        for a new Employee linkage before account creation, credential issuance, membership
+        linkage or grant activation. Consume the operation, reserve global address ownership
+        and create the User, membership and authorized grants atomically. Proof alone grants no access.
+
+        An incorrect personal proof on an otherwise eligible attempt with valid mailbox proof
+        permanently invalidates the invitation and operation. Invalid tokens, malformed requests
+        and missing or invalid authoritative Employee data do not invalidate the invitation.
+        Unavailable registration shares one neutral outcome without disclosing existing accounts,
+        Employee records or which personal value failed.
       operationId: registerInvitedMember
       tags: [Authentication]
+      x-activation-issue: SecPal/api#3115
       security: []
       parameters:
         - $ref: '#/components/parameters/IdentityOperationId'
@@ -10978,6 +10649,23 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/RegisterInvitedIdentityRequest'
+            examples:
+              ordinary:
+                summary: Register a global identity with the invitation token
+                value:
+                  token: synthetic-invitation-verifier
+                  name: Sample User
+                  password: example-password-keep-private
+              newEmployeeLink:
+                summary: Register and establish an Employee linkage
+                value:
+                  token: synthetic-invitation-verifier
+                  name: Example Display Name
+                  password: example-password-keep-private
+                  employee_proof:
+                    first_name: Erika
+                    last_name: Musterfrau
+                    date_of_birth: '1990-04-15'
       responses:
         '204':
           description: Registration completed. Sign in through the appropriate browser or native flow.
@@ -11620,7 +11308,7 @@ paths:
     post:
       summary: Create Employee
       description: |
-        Create a new employee record. Onboarding invitations may only be requested during the `pre_contract` phase.
+        Create a new employee record. Membership invitations are issued separately.
         Requires explicit employee creation permission in the active Tenant. Employment and establishment assignments are independent of personnel-record creation.
         Duplicate identification is evaluated atomically in the same transaction as creation. Every duplicate case returns the neutral `DuplicateConflict` response without disclosing which identifying field matched.
       operationId: createEmployee
@@ -12802,10 +12490,7 @@ paths:
           description: Authorized encrypted-at-rest content returned over the authenticated transport
           headers:
             Cache-Control:
-              description: Sensitive responses prohibit caching.
-              schema:
-                type: string
-                const: no-store
+              $ref: '#/components/headers/PersonnelEvidenceCacheControl'
           content:
             application/octet-stream:
               schema:
@@ -12838,10 +12523,7 @@ paths:
           description: Authorized encrypted-at-rest content returned over the authenticated transport
           headers:
             Cache-Control:
-              description: Sensitive responses prohibit caching.
-              schema:
-                type: string
-                const: no-store
+              $ref: '#/components/headers/PersonnelEvidenceCacheControl'
             Content-Disposition:
               description: Attachment disposition with a sanitized filename when available.
               schema:
@@ -14148,7 +13830,7 @@ paths:
     get:
       summary: List Customers
       description: |
-        Retrieve a paginated list of customers with optional filtering. The list eager loads a caller-visible `sites_count`, `assignments` with their users, and caller-visible `customer_establishments`; it does not eager load `sites`, which is omitted.
+        Retrieve a paginated list of customers with optional filtering. The list eager loads a caller-visible `sites_count` and caller-visible `customer_establishments`; it does not eager load `sites`, which is omitted.
         Returns only records covered by `customers.read` with effective membership scope. Tenant-wide access requires a Tenant-scoped grant.
       operationId: listCustomers
       tags:
@@ -14219,7 +13901,6 @@ paths:
                           country: DE
                         is_active: true
                         sites_count: 2
-                        assignments: []
                         customer_establishments:
                           - id: '790e8400-e29b-41d4-a716-446655440000'
                             customer_id: '550e8400-e29b-41d4-a716-446655440000'
@@ -14251,7 +13932,6 @@ paths:
                           country: DE
                         is_active: true
                         sites_count: 0
-                        assignments: []
                         customer_establishments: []
                         created_at: '2025-12-05T10:00:00Z'
                         updated_at: '2025-12-15T14:30:00Z'
@@ -14269,7 +13949,7 @@ paths:
     post:
       summary: Create Customer
       description: |
-        Create a new customer. The optional `customer_number` is accepted as supplied; when omitted or null, the API generates a KD-YYYY-#### value. The response eager loads caller-visible `customer_establishments`; `sites`, `assignments`, and relationship count fields are omitted.
+        Create a new customer. The optional `customer_number` is accepted as supplied; when omitted or null, the API generates a KD-YYYY-#### value. The response eager loads caller-visible `customer_establishments`; `sites` and relationship count fields are omitted.
         Requires `customers.create` in the active Tenant. The permission must have effective scope for all affected resources within the active Tenant.
         Duplicate identification is evaluated atomically in the same transaction as creation. Every duplicate case returns the neutral `DuplicateConflict` response without disclosing which identifying field matched.
       operationId: createCustomer
@@ -14511,8 +14191,8 @@ paths:
     get:
       summary: Get Customer
       description: |
-        Retrieve a single customer's Tenant-owned master data. The response eager loads caller-visible `sites`, `assignments`, and `customer_establishments`, and counts visible sites. Embedded relationships remain omitted on endpoints that do not eager load them.
-        Requires `customers.read` and effective scope for the record in the active Tenant. The aggregate ETag is emitted only for callers with `customers.read` with effective Tenant scope, whose authority guarantees visibility of the complete customer-establishment collection. For an eligible caller, the strong ETag represents the entire actual `200` response representation emitted to that caller. Any observable change to any emitted data member invalidates it, including customer master data, `customer_establishments`, `sites`, `assignments`, `sites_count`, and every other emitted field. Using this full-representation validator for the transactional PUT may conservatively return `412` after an unrelated emitted relationship changes; that conservative precondition is intentional. Assignment-only and site-only callers receive their normal filtered representation without an aggregate ETag and cannot use the transactional edit operation.
+        Retrieve a single customer's Tenant-owned master data. The response eager loads caller-visible `sites` and `customer_establishments`, and counts visible sites. Embedded relationships remain omitted on endpoints that do not eager load them.
+        Requires `customers.read` and effective scope for the record in the active Tenant. The aggregate ETag is emitted only for callers with `customers.read` with effective Tenant scope, whose authority guarantees visibility of the complete customer-establishment collection. For an eligible caller, the strong ETag represents the entire actual `200` response representation emitted to that caller. Any observable change to any emitted data member invalidates it, including customer master data, `customer_establishments`, `sites`, `sites_count`, and every other emitted field. Using this full-representation validator for the transactional PUT may conservatively return `412` after an unrelated emitted relationship changes; that conservative precondition is intentional. Callers with narrower scope receive their normal filtered representation without an aggregate ETag and cannot use the transactional edit operation.
       x-aggregate-etag-authorization-examples:
         accepted:
           - name: Unrestricted customer reader receives the complete snapshot ETag
@@ -14533,7 +14213,6 @@ paths:
           - customer master data
           - customer_establishments
           - sites
-          - assignments
           - sites_count
           - every other emitted field
         put_precondition: conservative 412 is intentional
@@ -14585,7 +14264,6 @@ paths:
                       is_active: true
                       sites_count: 0
                       sites: []
-                      assignments: []
                       customer_establishments:
                         - id: '790e8400-e29b-41d4-a716-446655440000'
                           customer_id: '550e8400-e29b-41d4-a716-446655440000'
@@ -14615,7 +14293,6 @@ paths:
                       sites_count: 0
                       customer_establishments: []
                       sites: []
-                      assignments: []
                       created_at: '2025-12-05T10:00:00Z'
                       updated_at: '2025-12-15T14:30:00Z'
         '401':
@@ -14630,7 +14307,7 @@ paths:
     patch:
       summary: Update Customer
       description: |
-        Update customer fields (PATCH semantics - all fields optional). The response eager loads caller-visible `customer_establishments`; `sites`, `assignments`, and relationship count fields are omitted.
+        Update customer fields (PATCH semantics - all fields optional). The response eager loads caller-visible `customer_establishments`; `sites` and relationship count fields are omitted.
         Requires `customers.update` with effective scope for the customer in the active Tenant.
       operationId: updateCustomer
       tags:
@@ -14714,7 +14391,7 @@ paths:
     put:
       summary: Transactionally Edit Customer
       description: |
-        Applies customer master-data changes and reconciles the complete desired `customer_establishments` collection in one transaction. A present existing pair is retained, a present new pair is created, and an absent existing pair is deleted subject to the documented conflicts. For `contact_name`, `phone`, `email`, and `comments` on a retained pair, an omitted field preserves its stored value, explicit `null` clears it, and a value replaces it. On a new pair, omission and explicit `null` initialize the field to null, while a value initializes the supplied value. The `200` response is the committed customer with its complete committed customer-establishment assignment snapshot; it omits `sites`, `assignments`, and relationship counts.
+        Applies customer master-data changes and reconciles the complete desired `customer_establishments` collection in one transaction. A present existing pair is retained, a present new pair is created, and an absent existing pair is deleted subject to the documented conflicts. For `contact_name`, `phone`, `email`, and `comments` on a retained pair, an omitted field preserves its stored value, explicit `null` clears it, and a value replaces it. On a new pair, omission and explicit `null` initialize the field to null, while a value initializes the supplied value. The `200` response is the committed customer with its complete committed customer-establishment assignment snapshot; it omits `sites` and relationship counts.
 
         Requires `customers.update`, `customers.read` with effective Tenant scope, and the exact strong `ETag` from `GET /customers/{customer}` in `If-Match`. That validator represents the entire actual GET `200` response emitted to the eligible caller. Any observable change to any member of that GET representation makes the validator stale and returns the neutral **412** response, including a represented change unrelated to the requested mutation. The initial protected `If-Match` evaluation compares the supplied validator with the current actual emitted GET representation, including its current temporal state; a temporal boundary crossed before that evaluation is reflected in the representation and an older validator is stale normally. After a successful initial comparison, commit-coupling state revalidation protects persisted representation state and representation-visibility authority state through commit while required transactional-edit operation authority remains valid. If a concurrent mutation to either protected state changes the actual GET representation before commit, the edit does not commit, rolls back, and returns the same neutral **412** response. Separately, loss of required transactional-edit operation authority before mutation or before commit returns **403** with complete rollback under authorization revalidation and is not an `If-Match` stale condition. Passage of wall-clock time alone after the successful initial comparison is not a concurrent aggregate mutation, does not retroactively invalidate the comparison, and does not independently invalidate commit-coupling state revalidation or require **412** or rollback. Implementations may satisfy the state coupling with a lock and scoped state revalidation, a compare-and-swap or version predicate, or a serializable equivalent; no frozen wall clock is required. This unrestricted read authority guarantees visibility of the complete customer-establishment collection represented by the tag. Callers limited to a filtered or Site-scoped representation receive **403**. Authorization and tenant access are revalidated inside the transaction before mutation and before commit; stale authorization returns **403**. Every non-success response rolls back the complete edit. A successful transactional PUT does not return an `ETag` because its reduced committed response is not the complete GET representation. A client needing the next conditional validator must refetch `GET /customers/{customer}` and use that response's fresh strong `ETag`.
 
@@ -15054,7 +14731,7 @@ paths:
     get:
       summary: List Customer Sites
       description: |
-        Retrieve all sites belonging to a specific customer. Each item eager loads `assignments` with their users; `customer` and relationship counts are omitted. `access_instructions` and `notes` are included only for callers authorized to update the individual site.
+        Retrieve all sites belonging to a specific customer. The `customer` relationship and relationship counts are omitted. `access_instructions` and `notes` are included only for callers authorized to update the individual site.
         Paginated with same filters as /sites endpoint.
       operationId: listCustomerSites
       tags:
@@ -15132,7 +14809,7 @@ paths:
     get:
       summary: List Sites
       description: |
-        Retrieve a paginated list of sites with comprehensive filtering. Each item eager loads `customer` and `assignments`; relationship counts are omitted because they are not counted by this endpoint. `access_instructions` and `notes` are included only for callers authorized to update the individual site.
+        Retrieve a paginated list of sites with comprehensive filtering. Each item eager loads `customer`; relationship counts are omitted because they are not counted by this endpoint. `access_instructions` and `notes` are included only for callers authorized to update the individual site.
         Requires `sites.read` with effective scope for each returned Site in the active Tenant.
       operationId: listSites
       tags:
@@ -15258,7 +14935,7 @@ paths:
     get:
       summary: Get Site
       description: |
-        Retrieve a single site by ID. The response eager loads `customer` and `assignments`; relationship counts are omitted because they are not counted by this endpoint. `access_instructions` and `notes` are included only for callers authorized to update this site.
+        Retrieve a single site by ID. The response eager loads `customer`; relationship counts are omitted because they are not counted by this endpoint. `access_instructions` and `notes` are included only for callers authorized to update this site.
         Requires `sites.read` and effective scope for the record in the active Tenant.
       operationId: getSite
       tags:
@@ -15376,520 +15053,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
-  # =============================================================================
-  # Customer Assignment Endpoints (Epic #210, Phase 5)
-  # =============================================================================
-
-  /customers/{customer}/assignments:
-    get:
-      summary: List Customer Assignments
-      description: Retrieve all user assignments for a specific customer.
-      operationId: listCustomerAssignments
-      tags:
-        - Assignments
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: customer
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-          description: Customer UUID
-        - name: active_only
-          in: query
-          required: false
-          schema:
-            type: boolean
-            default: false
-          description: Filter to currently active assignments only
-        - name: role
-          in: query
-          required: false
-          schema:
-            type: string
-            maxLength: 100
-          description: Filter by the exact flexible role name
-      responses:
-        '200':
-          description: Assignments retrieved successfully
-          content:
-            application/json:
-              schema:
-                type: object
-                required:
-                  - data
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/CustomerAssignment'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
-    post:
-      summary: Create Customer Assignment
-      description: |
-        Assign a user to a customer with flexible role name.
-        Requires assignments.create permission and view access to customer.
-      operationId: createCustomerAssignment
-      tags:
-        - Assignments
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: customer
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-          description: Customer UUID
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-                - user_id
-                - role
-              properties:
-                user_id:
-                  type: string
-                  format: uuid
-                  example: '990e8400-e29b-41d4-a716-446655440000'
-                role:
-                  type: string
-                  maxLength: 100
-                  example: 'Key Account Manager'
-                valid_from:
-                  type: [string, 'null']
-                  format: date
-                  example: '2025-01-01'
-                valid_until:
-                  type: [string, 'null']
-                  format: date
-                  example: '2025-12-31'
-                notes:
-                  type: [string, 'null']
-                  example: 'Primary escalation contact'
-      responses:
-        '201':
-          description: Assignment created successfully
-          content:
-            application/json:
-              schema:
-                type: object
-                required:
-                  - data
-                properties:
-                  data:
-                    $ref: '#/components/schemas/CustomerAssignment'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
-  /customer-assignments/{customerAssignment}:
-    patch:
-      summary: Update Customer Assignment
-      description: Update customer assignment fields (role, validity dates, notes).
-      operationId: updateCustomerAssignment
-      tags:
-        - Assignments
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: customerAssignment
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-          description: Assignment UUID
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                role:
-                  type: string
-                  maxLength: 100
-                valid_from:
-                  type: [string, 'null']
-                  format: date
-                valid_until:
-                  type: [string, 'null']
-                  format: date
-                notes:
-                  type: [string, 'null']
-      responses:
-        '200':
-          description: Assignment updated successfully
-          content:
-            application/json:
-              schema:
-                type: object
-                required:
-                  - data
-                properties:
-                  data:
-                    $ref: '#/components/schemas/CustomerAssignment'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
-    delete:
-      summary: Delete Customer Assignment
-      description: Remove a user's assignment from a customer.
-      operationId: deleteCustomerAssignment
-      tags:
-        - Assignments
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: customerAssignment
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-          description: Assignment UUID
-      responses:
-        '204':
-          description: Assignment deleted successfully
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
-  # =============================================================================
-  # Site Assignment Endpoints (Epic #210, Phase 5)
-  # =============================================================================
-
-  /sites/{site}/assignments:
-    get:
-      summary: List Site Assignments
-      description: Retrieve all user assignments for a specific site.
-      operationId: listSiteAssignments
-      tags:
-        - Assignments
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: site
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-          description: Site UUID
-        - name: active_only
-          in: query
-          required: false
-          schema:
-            type: boolean
-            default: false
-          description: Filter to currently active assignments only
-        - name: role
-          in: query
-          required: false
-          schema:
-            type: string
-            maxLength: 100
-          description: Filter by the exact flexible role name
-      responses:
-        '200':
-          description: Assignments retrieved successfully
-          content:
-            application/json:
-              schema:
-                type: object
-                required:
-                  - data
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/SiteAssignment'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
-    post:
-      summary: Create Site Assignment
-      description: |
-        Assign a user to a site with flexible role name.
-        Requires assignments.create permission and view access to site.
-      operationId: createSiteAssignment
-      tags:
-        - Assignments
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: site
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-          description: Site UUID
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-                - user_id
-                - role
-              properties:
-                user_id:
-                  type: string
-                  format: uuid
-                  example: '990e8400-e29b-41d4-a716-446655440000'
-                role:
-                  type: string
-                  maxLength: 100
-                  example: 'Site Manager'
-                valid_from:
-                  type: [string, 'null']
-                  format: date
-                  example: '2025-01-01'
-                valid_until:
-                  type: [string, 'null']
-                  format: date
-                  example: '2025-12-31'
-                notes:
-                  type: [string, 'null']
-                  example: 'On-site presence required'
-      responses:
-        '201':
-          description: Assignment created successfully
-          content:
-            application/json:
-              schema:
-                type: object
-                required:
-                  - data
-                properties:
-                  data:
-                    $ref: '#/components/schemas/SiteAssignment'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
-  /site-assignments/{siteAssignment}:
-    patch:
-      summary: Update Site Assignment
-      description: Update site assignment fields (role, validity dates, notes).
-      operationId: updateSiteAssignment
-      tags:
-        - Assignments
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: siteAssignment
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-          description: Assignment UUID
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                role:
-                  type: string
-                  maxLength: 100
-                valid_from:
-                  type: [string, 'null']
-                  format: date
-                valid_until:
-                  type: [string, 'null']
-                  format: date
-                notes:
-                  type: [string, 'null']
-      responses:
-        '200':
-          description: Assignment updated successfully
-          content:
-            application/json:
-              schema:
-                type: object
-                required:
-                  - data
-                properties:
-                  data:
-                    $ref: '#/components/schemas/SiteAssignment'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
-    delete:
-      summary: Delete Site Assignment
-      description: Remove a user's assignment from a site.
-      operationId: deleteSiteAssignment
-      tags:
-        - Assignments
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: siteAssignment
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-          description: Assignment UUID
-      responses:
-        '204':
-          description: Assignment deleted successfully
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
-  # =============================================================================
-  # User Assignment Endpoints (Me Assignments) (Epic #210, Phase 5)
-  # =============================================================================
-
-  /me/customer-assignments:
-    get:
-      summary: Get My Customer Assignments
-      description: Retrieve all customer assignments for the authenticated user.
-      operationId: getMyCustomerAssignments
-      tags:
-        - Assignments
-        - Me
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: active_only
-          in: query
-          required: false
-          schema:
-            type: boolean
-            default: false
-          description: Filter to currently active assignments only
-      responses:
-        '200':
-          description: Assignments retrieved successfully
-          content:
-            application/json:
-              schema:
-                type: object
-                required:
-                  - data
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/CustomerAssignment'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
-  /me/site-assignments:
-    get:
-      summary: Get My Site Assignments
-      description: Retrieve all site assignments for the authenticated user.
-      operationId: getMySiteAssignments
-      tags:
-        - Assignments
-        - Me
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: active_only
-          in: query
-          required: false
-          schema:
-            type: boolean
-            default: false
-          description: Filter to currently active assignments only
-      responses:
-        '200':
-          description: Assignments retrieved successfully
-          content:
-            application/json:
-              schema:
-                type: object
-                required:
-                  - data
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/SiteAssignment'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -16169,132 +15332,6 @@ paths:
   # =============================================================================
   # Onboarding Runtime Surface Endpoints (Issue #180)
   # =============================================================================
-
-  /onboarding/validate-token:
-    get:
-      summary: Validate Onboarding Token
-      description: |
-        Public bootstrap endpoint. Confirms whether the one-time onboarding token from the
-        invitation email is still usable before the employee opens the completion form.
-
-        **Information-disclosure stance:** the response body is intentionally minimal and
-        does NOT echo the invitee's first name, last name, or email. Anyone with the link
-        can call this endpoint; we therefore avoid turning it into a data-leak primitive.
-        The actual identity proof (name + date of birth) happens at
-        `POST /onboarding/complete`.
-
-        This endpoint is unauthenticated. Clients must present both the token and the
-        invited email address. An invalid or expired token returns `422`. Repeated failed
-        attempts are rate-limited; legitimate refreshes are not.
-      operationId: validateOnboardingToken
-      tags:
-        - Onboarding
-      security: []
-      parameters:
-        - name: token
-          in: query
-          required: true
-          description: One-time onboarding token from the invitation email.
-          schema:
-            type: string
-        - name: email
-          in: query
-          required: true
-          description: Email address from the onboarding link.
-          schema:
-            type: string
-            format: email
-      responses:
-        '200':
-          description: |
-            Token is valid for the supplied email. Body is intentionally information-poor;
-            see `OnboardingTokenValidationResponse`.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OnboardingTokenValidationResponse'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
-  /onboarding/complete:
-    post:
-      summary: Complete Onboarding Account Setup
-      description: |
-        Public bootstrap endpoint. Finalizes account bootstrap for an invited pre-contract
-        employee: persists the verified name and password, marks the invitation token as
-        completed, and establishes a browser session.
-
-        **Identity proof:** in addition to the link contents (token + email) the caller
-        must supply the invitee's `date_of_birth` and a `first_name`/`last_name` that match
-        the HR record (an automatic similarity check tolerates typos and umlaut
-        alternatives). Any identity-verification failure is reported with a single
-        generic `422 { "message": "…" }` and no `errors` payload, so the response cannot
-        be used as a per-field oracle. Each failed attempt is rate-limited and
-        **permanently revokes the magic link** — see the request schema for the
-        single-shot policy. Subsequent reuse of a revoked link returns the standard
-        "invalid or expired" 422 response.
-      operationId: completeOnboarding
-      tags:
-        - Onboarding
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/OnboardingCompleteRequest'
-      responses:
-        '200':
-          description: Onboarding bootstrap completed successfully and browser session established.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OnboardingCompleteResponse'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '422':
-          description: |
-            Unprocessable — two distinct shapes are possible:
-            - **Field-validation error** (invalid format, missing required field, future `date_of_birth`):
-              body matches `ValidationProblem` (`message` + `errors` object). The magic
-              link is preserved so the invitee can retry with a corrected payload.
-            - **Identity-verification failure** (wrong date of birth, name too different,
-              or reuse of a magic link that was already revoked by a previous failure):
-              body is `{ "message": "…" }` only — no `errors` key — so the response
-              cannot be used as a per-field oracle. **The magic link is permanently
-              revoked on the first identity-verification failure**; further attempts
-              with the same token return the standard "invalid or expired" message.
-              Each request is also rate-limited.
-          content:
-            application/json:
-              schema:
-                oneOf:
-                  - $ref: '#/components/schemas/ValidationProblem'
-                  - $ref: '#/components/schemas/SimpleMessageResponse'
-              examples:
-                fieldValidation:
-                  summary: Missing or malformed field
-                  value:
-                    message: The given data was invalid.
-                    errors:
-                      date_of_birth:
-                        - The date of birth field must be a date before today.
-                identityVerification:
-                  summary: Identity-verification failure (DOB or name mismatch)
-                  value:
-                    message: We could not verify your identity with the details provided. For security reasons this onboarding link has been deactivated. Please contact HR for a new invitation.
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
 
   /onboarding/steps:
     get:

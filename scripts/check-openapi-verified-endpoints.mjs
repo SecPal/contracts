@@ -8,8 +8,8 @@
  * German address reference data + qualification catalog +
  * employee qualifications + employee compliance alerts +
  * passkey enrollment and deletion password step-up + canonical schema-4
- * bootstrap and notification runtime metadata). Staged personnel operations
- * are checked separately from the verified runtime operation inventory.
+ * bootstrap and notification runtime metadata). Staged personnel and invitation
+ * operations are checked separately from the verified runtime inventory.
  *
  * Usage: node scripts/check-openapi-verified-endpoints.mjs <path-to-openapi.yaml>
  */
@@ -87,6 +87,39 @@ const stagedPersonnelOperations = [
   ['post', `${personnelEmployee}/bwr/evidence`, 'PersonnelBwrEvidenceWrite'],
 ]
 
+const stagedInvitationOperations = [
+  [
+    'post',
+    '/invitations',
+    writeSecurity,
+    '202',
+    'IdentityRequestAccepted',
+    'InviteMemberRequest',
+    ['email', 'grants'],
+    ['email', 'employee_id', 'grants'],
+  ],
+  [
+    'post',
+    '/auth/invitations/{operationId}/accept',
+    writeSecurity,
+    '409',
+    'IdentityOperationUnavailable',
+    'AcceptInvitedIdentityRequest',
+    ['token'],
+    ['employee_proof', 'token'],
+  ],
+  [
+    'post',
+    '/auth/invitations/{operationId}/register',
+    [],
+    '409',
+    'IdentityOperationUnavailable',
+    'RegisterInvitedIdentityRequest',
+    ['token', 'name', 'password'],
+    ['employee_proof', 'name', 'password', 'token'],
+  ],
+]
+
 const MEMBERSHIP_IDENTITY_OPERATIONS = [
   ['get', '/auth/membership-context', readSecurity],
   [
@@ -110,21 +143,6 @@ const MEMBERSHIP_IDENTITY_OPERATIONS = [
     'delete',
     '/memberships/{membershipId}/access-assignments/{assignmentId}',
     writeSecurity,
-  ],
-  ['post', '/invitations', writeSecurity, '202', 'IdentityRequestAccepted'],
-  [
-    'post',
-    '/auth/invitations/{operationId}/accept',
-    writeSecurity,
-    '409',
-    'IdentityOperationUnavailable',
-  ],
-  [
-    'post',
-    '/auth/invitations/{operationId}/register',
-    [],
-    '409',
-    'IdentityOperationUnavailable',
   ],
   [
     'post',
@@ -237,6 +255,12 @@ for (const [method, pathKey] of [
   }
 }
 
+for (const [method, pathKey] of stagedInvitationOperations) {
+  if (paths[pathKey]?.[method] == null) {
+    missing.push(`${method.toUpperCase()} ${pathKey}`)
+  }
+}
+
 if (missing.length) {
   console.error(
     'OpenAPI verified-endpoint presence guard failed. Missing operations:'
@@ -312,6 +336,26 @@ if (Object.keys(paths).some((uri) => retiredPersonnelPath.test(uri))) {
   contractErrors.push('A retired personnel route must not be published.')
 }
 
+const retiredAssignmentOrBootstrapPath =
+  /^(?:\/(?:customers|sites)\/\{[^{}]+\}\/assignments|\/(?:customer|site)-assignments\/\{[^{}]+\}|\/me\/(?:customer|site)-assignments|\/onboarding\/(?:complete|validate-token))$/
+if (
+  Object.keys(paths).some((uri) => retiredAssignmentOrBootstrapPath.test(uri))
+) {
+  contractErrors.push(
+    'A retired assignment or onboarding bootstrap route must not be published.'
+  )
+}
+if (
+  Object.hasOwn(
+    schemas.EmployeeCreateRequest?.properties ?? {},
+    'send_invitation'
+  )
+) {
+  contractErrors.push(
+    'Employee creation must not issue legacy onboarding invitations.'
+  )
+}
+
 const personnelCutoverPath =
   /^\/employees\/\{[^{}]+\}\/(?:personnel-evidence(?:\/|$)|bwr\/evidence(?:\/|$)|employment-periods\/\{[^{}]+\}\/end-(?:boundary-reviews|decisions)(?:\/|$))/
 for (const [uri, pathItem] of Object.entries(paths)) {
@@ -354,9 +398,22 @@ for (const name of [
   }
 }
 
+const personnelCacheHeader =
+  doc.components?.headers?.PersonnelEvidenceCacheControl
+const personnelCacheSchema = {
+  type: 'string',
+  pattern:
+    '^(?:no-store(?:[ \\t]*,[ \\t]*private)?|private[ \\t]*,[ \\t]*no-store)$',
+}
 for (const action of ['content', 'download']) {
   const response = paths[`${evidenceRecord}/${action}`]?.get?.responses?.['200']
-  if (response?.headers?.['Cache-Control']?.schema?.const !== 'no-store') {
+  if (
+    !isDeepStrictEqual(response?.headers?.['Cache-Control'], {
+      $ref: '#/components/headers/PersonnelEvidenceCacheControl',
+    }) ||
+    personnelCacheHeader?.required !== true ||
+    !isDeepStrictEqual(personnelCacheHeader.schema, personnelCacheSchema)
+  ) {
     contractErrors.push(
       `${action} must keep the staged personnel content uncached.`
     )
@@ -365,13 +422,78 @@ for (const action of ['content', 'download']) {
 const canonicalLogout = paths['/auth/logout']?.post ?? {}
 const canonicalLogoutSecurityAlternatives = writeSecurity
 
+const employeeLinkProof = schemas.EmployeeLinkProof
+const proofFields = ['first_name', 'last_name', 'date_of_birth']
+if (
+  employeeLinkProof?.type !== 'object' ||
+  employeeLinkProof.additionalProperties !== false ||
+  !isDeepStrictEqual(employeeLinkProof.required, proofFields) ||
+  !isDeepStrictEqual(
+    Object.keys(employeeLinkProof.properties ?? {}),
+    proofFields
+  ) ||
+  !isDeepStrictEqual(employeeLinkProof.properties?.first_name, {
+    type: 'string',
+    minLength: 1,
+    maxLength: 255,
+  }) ||
+  !isDeepStrictEqual(
+    employeeLinkProof.properties?.last_name,
+    employeeLinkProof.properties?.first_name
+  ) ||
+  employeeLinkProof.properties?.date_of_birth?.type !== 'string' ||
+  employeeLinkProof.properties?.date_of_birth?.format !== 'date'
+) {
+  contractErrors.push(
+    'Employee linkage proof must use a closed name and date-of-birth request schema.'
+  )
+}
+
 for (const [
   method,
-  pathKey,
-  security,
-  status,
-  response,
-] of MEMBERSHIP_IDENTITY_OPERATIONS) {
+  uri,
+  ,
+  ,
+  ,
+  schema,
+  required,
+  expectedFields,
+] of stagedInvitationOperations) {
+  const operation = paths[uri][method]
+  const request = schemas[schema]
+  const label = `${method.toUpperCase()} ${uri}`
+  if (
+    operation['x-activation-issue'] !== 'SecPal/api#3115' ||
+    operationKeys.has(label) ||
+    operation.requestBody?.required !== true ||
+    !isDeepStrictEqual(Object.keys(operation.requestBody.content ?? {}), [
+      'application/json',
+    ]) ||
+    operation.requestBody.content['application/json']?.schema?.$ref !==
+      `#/components/schemas/${schema}` ||
+    request?.type !== 'object' ||
+    request.additionalProperties !== false ||
+    !isDeepStrictEqual(request.required, required) ||
+    !isDeepStrictEqual(
+      Object.keys(request.properties ?? {}).sort(),
+      expectedFields
+    ) ||
+    (uri !== '/invitations' &&
+      !isDeepStrictEqual(request.properties.employee_proof, {
+        $ref: '#/components/schemas/EmployeeLinkProof',
+        writeOnly: true,
+      }))
+  ) {
+    contractErrors.push(
+      `${label} must preserve the staged invitation request and Employee proof boundary.`
+    )
+  }
+}
+
+for (const [method, pathKey, security, status, response] of [
+  ...MEMBERSHIP_IDENTITY_OPERATIONS,
+  ...stagedInvitationOperations,
+]) {
   const operation = paths[pathKey][method]
   const label = `${method.toUpperCase()} ${pathKey}`
   if (
@@ -848,7 +970,6 @@ const employeeResourceProperties = [
   'onboarding_started_at',
   'onboarding_completed_at',
   'onboarding_workflow',
-  'onboarding_invitation',
   'user',
   'qualifications',
   'created_at',
