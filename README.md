@@ -47,6 +47,12 @@ the membership operations. Customer-establishment relationships remain
 available under their own authorization. Personnel content and download
 responses require `Cache-Control: no-store` and may also include `private`.
 
+The Activity list, detail and verification declarations share the same
+activation issue. Keep Activity and Tenant identifiers as decimal strings in
+JavaScript and pass Activity identifiers unchanged in request paths. This
+preserves the complete PostgreSQL BIGINT range. The server derives the Tenant
+from the authenticated active membership and checks effective resource scope.
+
 ## Validate locally
 
 With Node.js 26 and npm:

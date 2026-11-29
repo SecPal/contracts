@@ -285,6 +285,14 @@ components:
         meta:
           $ref: '#/components/schemas/AddressReferenceMeta'
 
+    PositiveBigIntId:
+      type: string
+      minLength: 1
+      maxLength: 19
+      pattern: '^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-7])(?![\s\S])'
+      description: Canonical decimal encoding of a positive PostgreSQL BIGINT. Keep the value as a string in JavaScript, including when passing it as a path parameter.
+      example: '9007199254740993'
+
     Activity:
       type: object
       required:
@@ -296,15 +304,9 @@ components:
         - created_at
       properties:
         id:
-          type: string
-          format: uuid
-          description: Unique activity identifier
-          example: '550e8400-e29b-41d4-a716-446655440000'
+          $ref: '#/components/schemas/PositiveBigIntId'
         tenant_id:
-          type: string
-          format: uuid
-          description: Tenant UUID this activity belongs to
-          example: '660e8400-e29b-41d4-a716-446655440001'
+          $ref: '#/components/schemas/PositiveBigIntId'
         log_name:
           type: string
           maxLength: 255
@@ -422,25 +424,29 @@ components:
           description: Timestamp when the activity was marked as orphaned genesis
           example: '2025-11-16T10:07:00Z'
         verification:
-          type: [object, 'null']
-          description: Verification results (only present when include_verification=true)
-          properties:
-            chain_valid:
-              type: boolean
-              description: Whether the blockchain chain is valid
-              example: true
-            chain_link_valid:
-              type: boolean
-              description: Whether the immediate predecessor link is valid
-              example: true
-            merkle_valid:
-              type: boolean
-              description: Whether the Merkle proof is valid
-              example: true
-            ots_valid:
-              type: boolean
-              description: Whether the OpenTimestamp verification is valid
-              example: true
+          $ref: '#/components/schemas/ActivityVerificationStatus'
+
+    ActivityVerificationStatus:
+      type: object
+      description: Verification results. A null result indicates that the relevant evidence is unavailable or pending.
+      required:
+        - chain_valid
+        - chain_link_valid
+        - merkle_valid
+        - ots_valid
+      properties:
+        chain_valid:
+          type: [boolean, 'null']
+          description: Whether the hash chain is valid.
+        chain_link_valid:
+          type: [boolean, 'null']
+          description: Whether the immediate predecessor link is valid.
+        merkle_valid:
+          type: [boolean, 'null']
+          description: Whether the Merkle proof is valid.
+        ots_valid:
+          type: [boolean, 'null']
+          description: Whether the OpenTimestamp verification is valid.
 
     ActivityVerificationDetails:
       type: object
@@ -7795,6 +7801,14 @@ components:
             - DUPLICATE_RESOURCE
 
   parameters:
+    ActivityId:
+      name: activity
+      in: path
+      required: true
+      description: Canonical decimal Activity identifier. The request's authenticated active membership determines the Tenant.
+      schema:
+        $ref: '#/components/schemas/PositiveBigIntId'
+
     IdentityOperationId:
       name: operationId
       in: path
@@ -10683,12 +10697,9 @@ paths:
       summary: List Activity Logs
       description: |
         Retrieve a paginated list of activity logs with comprehensive filtering options.
-        Each result requires an effective access assignment within the active Tenant and authorized scope.
-
-        **Authorization Layers:**
-        1. Tenant isolation (mandatory)
-        2. Permission check (activity_log.read)
-        3. Effective membership scope and explicit authorization for the activity.
+        The authenticated active membership supplies the Tenant. Each result requires the
+        explicit `activity_log.read` permission and an applicable effective resource scope.
+        Restricted system activities also require `activity_log.read_system`.
         **Hash Chain & Merkle Tree:**
         - Each activity has `previous_hash` linking to previous activity (blockchain)
         - Activities are grouped in batches with Merkle tree proofs
@@ -10804,8 +10815,8 @@ paths:
                   summary: Paginated list with 3 activities
                   value:
                     data:
-                      - id: 550e8400-e29b-41d4-a716-446655440001
-                        tenant_id: 550e8400-e29b-41d4-a716-446655440000
+                      - id: '9007199254740993'
+                        tenant_id: '42'
                         log_name: employee_changes
                         description: created
                         subject_type: App\Models\Employee
@@ -10834,8 +10845,8 @@ paths:
                         orphaned_at: null
                         created_at: '2025-01-15T10:30:00Z'
                         updated_at: '2025-01-15T10:30:00Z'
-                      - id: 550e8400-e29b-41d4-a716-446655440002
-                        tenant_id: 550e8400-e29b-41d4-a716-446655440000
+                      - id: '9007199254740994'
+                        tenant_id: '42'
                         log_name: user
                         description: Updated User profile
                         subject_type: App\Models\User
@@ -10865,8 +10876,8 @@ paths:
                         orphaned_at: null
                         created_at: '2025-01-15T11:00:00Z'
                         updated_at: '2025-01-15T11:00:00Z'
-                      - id: 550e8400-e29b-41d4-a716-446655440003
-                        tenant_id: 550e8400-e29b-41d4-a716-446655440000
+                      - id: '9007199254740995'
+                        tenant_id: '42'
                         log_name: employee_changes
                         description: updated
                         subject_type: App\Models\Employee
@@ -10950,20 +10961,17 @@ paths:
       summary: Get Activity Log
       description: |
         Retrieve a single activity log entry with full details including relationships.
-        Access is controlled by organizational scoping and leadership levels.
+        Requires an authenticated active Tenant membership and explicit `activity_log.read`
+        with applicable effective resource scope. Restricted system activities also require
+        `activity_log.read_system`. Missing, out-of-scope and foreign-Tenant identifiers
+        return the same 404 response.
       operationId: getActivityLog
       tags:
         - Activity Logs
       security:
         - BearerAuth: []
       parameters:
-        - name: activity
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-          description: Activity UUID
+        - $ref: '#/components/parameters/ActivityId'
         - name: include_verification
           in: query
           required: false
@@ -10987,8 +10995,8 @@ paths:
                   summary: Employee creation with full relationships
                   value:
                     data:
-                      id: 550e8400-e29b-41d4-a716-446655440001
-                      tenant_id: 550e8400-e29b-41d4-a716-446655440000
+                      id: '9007199254740993'
+                      tenant_id: '42'
                       log_name: employee_changes
                       description: created
                       subject_type: App\Models\Employee
@@ -11033,8 +11041,8 @@ paths:
                   summary: System-initiated activity (no causer)
                   value:
                     data:
-                      id: 550e8400-e29b-41d4-a716-446655440004
-                      tenant_id: 550e8400-e29b-41d4-a716-446655440000
+                      id: '9007199254740996'
+                      tenant_id: '42'
                       log_name: system
                       description: Automated OpenTimestamp submission completed
                       subject_type: App\Models\ActivityBatch
@@ -11069,22 +11077,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Forbidden - Activity outside authorized scope
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              examples:
-                organizationalScope:
-                  summary: Activity outside the caller's authorized scope
-                  value:
-                    message: This action is unauthorized for the active access assignment.
-                    code: FORBIDDEN
-                    details:
-                      reason: organizational_scope_violation
-                      message: >-
-                        You do not have access to this activity log.
-                        The activity is outside the authorized scope.
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -11096,19 +11089,16 @@ paths:
       description: |
         Retrieve verification results for an activity log entry including
         blockchain chain validation, Merkle proof verification, and OpenTimestamp verification.
+        Uses the same authenticated active membership, explicit permissions and effective resource
+        scope as Activity detail. Missing, out-of-scope and foreign-Tenant identifiers
+        return the same 404 response.
       operationId: verifyActivityLog
       tags:
         - Activity Logs
       security:
         - BearerAuth: []
       parameters:
-        - name: activity
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-          description: Activity UUID
+        - $ref: '#/components/parameters/ActivityId'
       responses:
         '200':
           description: Verification results
@@ -11127,34 +11117,9 @@ paths:
                       - details
                     properties:
                       activity_id:
-                        type: string
-                        format: uuid
-                        description: Activity UUID
-                        example: '550e8400-e29b-41d4-a716-446655440001'
+                        $ref: '#/components/schemas/PositiveBigIntId'
                       verification:
-                        type: object
-                        required:
-                          - chain_valid
-                          - chain_link_valid
-                          - merkle_valid
-                          - ots_valid
-                        properties:
-                          chain_valid:
-                            type: boolean
-                            description: Whether the blockchain chain is valid
-                            example: true
-                          chain_link_valid:
-                            type: boolean
-                            description: Whether the immediate predecessor link is valid
-                            example: true
-                          merkle_valid:
-                            type: boolean
-                            description: Whether the Merkle proof is valid
-                            example: true
-                          ots_valid:
-                            type: boolean
-                            description: Whether the OpenTimestamp verification is valid
-                            example: true
+                        $ref: '#/components/schemas/ActivityVerificationStatus'
                       details:
                         $ref: '#/components/schemas/ActivityVerificationDetails'
               examples:
@@ -11162,7 +11127,7 @@ paths:
                   summary: All verifications successful
                   value:
                     data:
-                      activity_id: '550e8400-e29b-41d4-a716-446655440001'
+                      activity_id: '9007199254740993'
                       verification:
                         chain_valid: true
                         chain_link_valid: true
@@ -11180,12 +11145,12 @@ paths:
                   summary: OTS verification pending (not yet anchored)
                   value:
                     data:
-                      activity_id: '550e8400-e29b-41d4-a716-446655440004'
+                      activity_id: '9007199254740996'
                       verification:
                         chain_valid: true
                         chain_link_valid: true
                         merkle_valid: true
-                        ots_valid: false
+                        ots_valid: null
                       details:
                         event_hash: 6329334b8f7f9d4e8327deb882cf9945
                         previous_hash: 5f4dcc3b5aa765d61d8327deb882cf99
@@ -11198,12 +11163,12 @@ paths:
                   summary: OTS not yet submitted
                   value:
                     data:
-                      activity_id: '550e8400-e29b-41d4-a716-446655440005'
+                      activity_id: '9007199254740997'
                       verification:
                         chain_valid: true
                         chain_link_valid: true
                         merkle_valid: true
-                        ots_valid: false
+                        ots_valid: null
                       details:
                         event_hash: 7f83b1657ff1fc53b92dc18148a1d65dfa1350146f1fcb4f6e8f7d28e17f72d2
                         previous_hash: 6329334b8f7f9d4e8327deb882cf9945
@@ -11216,12 +11181,12 @@ paths:
                   summary: Hash chain broken (tampering detected)
                   value:
                     data:
-                      activity_id: '550e8400-e29b-41d4-a716-446655440006'
+                      activity_id: '9007199254740998'
                       verification:
                         chain_valid: false
                         chain_link_valid: false
-                        merkle_valid: false
-                        ots_valid: false
+                        merkle_valid: null
+                        ots_valid: null
                       details:
                         event_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
                         previous_hash: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -11234,12 +11199,12 @@ paths:
                   summary: Merkle proof invalid (data integrity issue)
                   value:
                     data:
-                      activity_id: '550e8400-e29b-41d4-a716-446655440007'
+                      activity_id: '9007199254740999'
                       verification:
                         chain_valid: true
                         chain_link_valid: true
                         merkle_valid: false
-                        ots_valid: false
+                        ots_valid: null
                       details:
                         event_hash: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
                         previous_hash: 7f83b1657ff1fc53b92dc18148a1d65dfa1350146f1fcb4f6e8f7d28e17f72d2
@@ -11251,22 +11216,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Forbidden - Activity outside authorized scope
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              examples:
-                organizationalScope:
-                  summary: Activity outside the caller's authorized scope
-                  value:
-                    message: This action is unauthorized for the active access assignment.
-                    code: FORBIDDEN
-                    details:
-                      reason: organizational_scope_violation
-                      message: >-
-                        You do not have access to verify this activity log.
-                        The activity is outside the authorized scope.
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
