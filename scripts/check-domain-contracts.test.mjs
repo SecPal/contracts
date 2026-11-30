@@ -3328,3 +3328,79 @@ test('requires separate same-Tenant and concealed foreign evidence for the expec
     /POST establishment transfer.*workflow evidence/
   )
 })
+
+test('binds UI authorization to the selected credential without projecting resource inventories', () => {
+  const summary = paths['/auth/membership-context/ui-authorization']?.get
+  const resource =
+    paths[
+      '/auth/membership-context/ui-authorization/{resourceKind}/{resourceId}'
+    ]?.get
+  for (const operation of [summary, resource]) {
+    assert.ok(operation)
+    assert.deepEqual(operation.security, [
+      { BearerAuth: [] },
+      { SessionAuth: [] },
+    ])
+    assert.equal(
+      operation.responses['200'].headers['Cache-Control'].$ref,
+      '#/components/headers/UiAuthorizationNoStore'
+    )
+    assert.ok(operation.responses['401'])
+  }
+  const cacheControl = new RegExp(
+    contract.components.headers.UiAuthorizationNoStore.schema.pattern,
+    'u'
+  )
+  assert.match('must-revalidate, no-cache, no-store, private', cacheControl)
+  assert.match('private, no-store', cacheControl)
+  assert.doesNotMatch('public, no-store, private', cacheControl)
+  assert.doesNotMatch('private, no-cache', cacheControl)
+  assert.equal(summary.parameters, undefined)
+  assert.deepEqual(
+    resource.parameters.map((parameter) => [parameter.name, parameter.in]),
+    [
+      ['resourceKind', 'path'],
+      ['resourceId', 'path'],
+    ]
+  )
+
+  assert.deepEqual(schemas.UiAuthorizationCoverage.enum, [
+    'none',
+    'scoped',
+    'tenant',
+  ])
+  assert.deepEqual(Object.keys(schemas.MembershipUiAuthorization.properties), [
+    'context',
+    'collections',
+    'targetless_actions',
+    'administration',
+  ])
+  assert.deepEqual(Object.keys(schemas.ResourceUiAuthorization.properties), [
+    'context',
+    'actions',
+  ])
+  for (const name of [
+    'UiAuthorizationContext',
+    'MembershipUiAuthorization',
+    'ResourceUiAuthorization',
+    'MembershipUiAuthorizationResponse',
+    'ResourceUiAuthorizationResponse',
+  ]) {
+    assert.equal(schemas[name].additionalProperties, false)
+    assert.deepEqual(
+      schemas[name].required,
+      Object.keys(schemas[name].properties)
+    )
+  }
+  assert.deepEqual(Object.keys(schemas.UiAuthorizationContext.properties), [
+    'membership_id',
+    'checked_at',
+    'expires_at',
+  ])
+  assert.deepEqual(Object.keys(schemas.GlobalIdentity.properties), [
+    'id',
+    'name',
+    'email',
+    'emailVerified',
+  ])
+})
