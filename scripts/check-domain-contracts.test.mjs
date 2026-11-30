@@ -3404,3 +3404,46 @@ test('binds UI authorization to the selected credential without projecting resou
     'emailVerified',
   ])
 })
+
+test('projects exactly the authoritative contract start status for the linked onboarding employee', () => {
+  const operation = paths['/onboarding/steps'].get
+  assert.match(operation.description, /onboarding\.self\.read/)
+  assert.match(operation.description, /linked_employee/)
+  assert.deepEqual(operation.security, [
+    { BearerAuth: [] },
+    { SessionAuth: [] },
+  ])
+  assert.equal(operation.parameters, undefined)
+
+  const progress = schemas.OnboardingStepsResponse.properties.data
+  assert.ok(progress.required.includes('employment_start'))
+  assert.equal(
+    progress.properties.employment_start.$ref,
+    '#/components/schemas/OnboardingEmploymentStart'
+  )
+  const [available, unavailable] = schemas.OnboardingEmploymentStart.oneOf
+  for (const state of [available, unavailable]) {
+    assert.equal(state.additionalProperties, false)
+    assert.deepEqual(state.required, ['status', 'date'])
+    assert.deepEqual(Object.keys(state.properties), ['status', 'date'])
+  }
+  assert.equal(available.properties.status.const, 'available')
+  assert.deepEqual(available.properties.date, {
+    type: 'string',
+    format: 'date',
+  })
+  assert.deepEqual(unavailable.properties.status.enum, ['missing', 'ambiguous'])
+  assert.equal(unavailable.properties.date.type, 'null')
+  const examples =
+    operation.responses['200'].content['application/json'].examples
+  assert.deepEqual(examples.available.value.data.employment_start, {
+    status: 'available',
+    date: '2026-12-01',
+  })
+  for (const status of ['missing', 'ambiguous']) {
+    assert.deepEqual(examples[status].value.data.employment_start, {
+      status,
+      date: null,
+    })
+  }
+})
