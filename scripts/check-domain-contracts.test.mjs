@@ -3507,6 +3507,20 @@ test('binds minimal access recipients to explicit scope before filtering or pagi
     )
   }
   assert.match(assignments.post.description, /Recheck recipient eligibility/)
+  assert.equal(
+    schemas.AccessAssignmentList.properties.data.items.$ref,
+    '#/components/schemas/AccessAssignmentListEntry'
+  )
+  assert.deepEqual(schemas.AccessAssignmentListEntry.required, [
+    'id',
+    'grant',
+    'revoked_at',
+    'revocable',
+  ])
+  assert.equal(
+    schemas.AccessAssignmentListEntry.properties.revocable.type,
+    'boolean'
+  )
   assert.ok(
     schemas.AccessScope.oneOf[1].properties.kind.enum.includes(
       'recipient_membership'

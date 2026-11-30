@@ -2226,7 +2226,25 @@ components:
         data:
           type: array
           items:
-            $ref: '#/components/schemas/AccessAssignment'
+            $ref: '#/components/schemas/AccessAssignmentListEntry'
+
+    AccessAssignmentListEntry:
+      type: object
+      additionalProperties: false
+      required: [id, grant, revoked_at, revocable]
+      properties:
+        id:
+          $ref: '#/components/schemas/IdentityIdentifier'
+        grant:
+          $ref: '#/components/schemas/AccessGrant'
+        revoked_at:
+          $ref: '#/components/schemas/NullableApiTimestamp'
+        revocable:
+          type: boolean
+          description: >-
+            Advisory result for the current actor and this visible assignment. True only if
+            explicit revocation authority covers all of its targets and it is not expired or
+            revoked. The revoke operation rechecks its authority independently.
 
     AccessRecipient:
       type: object
@@ -10870,7 +10888,7 @@ paths:
         - SessionAuth: []
       responses:
         '200':
-          description: Assignments within the actor's authorized scope.
+          description: Assignments within the actor's authorized scope with their specific revocation availability.
           content:
             application/json:
               schema:
