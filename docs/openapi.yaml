@@ -4212,6 +4212,32 @@ components:
             - type: 'null'
           example: invited
 
+    OnboardingEmploymentStart:
+      description: |
+        Contractual calendar start for the eligible employment period in the selected onboarding context.
+        The current applicable period takes precedence. If there is no current period, a unique
+        eligible future period supplies the date. Missing and ambiguous contexts carry no date.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [status, date]
+          properties:
+            status:
+              type: string
+              const: available
+            date:
+              type: string
+              format: date
+        - type: object
+          additionalProperties: false
+          required: [status, date]
+          properties:
+            status:
+              type: string
+              enum: [missing, ambiguous]
+            date:
+              type: 'null'
+
     OnboardingStepsResponse:
       type: object
       description: Current onboarding progress block returned for the authenticated pre-contract employee.
@@ -4224,6 +4250,7 @@ components:
             - employee_id
             - status
             - onboarding_completed
+            - employment_start
           properties:
             employee_id:
               type: string
@@ -4231,6 +4258,8 @@ components:
               example: '550e8400-e29b-41d4-a716-446655440000'
             status:
               $ref: '#/components/schemas/EmployeeStatus'
+            employment_start:
+              $ref: '#/components/schemas/OnboardingEmploymentStart'
             onboarding_steps:
               type: [object, 'null']
               additionalProperties: true
@@ -15603,9 +15632,9 @@ paths:
     get:
       summary: List Onboarding Steps
       description: |
-        Returns the current onboarding progress block stored on the authenticated employee record.
-
-        Requires the caller to be authenticated as the employee whose dossier is being accessed.
+        Returns the progress of the pre-contract Employee linked to the selected active membership.
+        Requires effective `onboarding.self.read` in the corresponding `linked_employee` scope.
+        The contractual start is derived from the applicable employment period in this context.
       operationId: getOnboardingSteps
       tags:
         - Onboarding
@@ -15619,6 +15648,37 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OnboardingStepsResponse'
+              examples:
+                available:
+                  summary: A contractual start is available.
+                  value:
+                    data:
+                      employee_id: '550e8400-e29b-41d4-a716-446655440000'
+                      status: pre_contract
+                      onboarding_completed: false
+                      employment_start:
+                        status: available
+                        date: '2026-12-01'
+                missing:
+                  summary: There is no eligible current or future period.
+                  value:
+                    data:
+                      employee_id: '550e8400-e29b-41d4-a716-446655440000'
+                      status: pre_contract
+                      onboarding_completed: false
+                      employment_start:
+                        status: missing
+                        date: null
+                ambiguous:
+                  summary: Several future periods are eligible and no current period applies.
+                  value:
+                    data:
+                      employee_id: '550e8400-e29b-41d4-a716-446655440000'
+                      status: pre_contract
+                      onboarding_completed: false
+                      employment_start:
+                        status: ambiguous
+                        date: null
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
