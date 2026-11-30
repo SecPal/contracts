@@ -2174,10 +2174,13 @@ components:
           properties:
             kind:
               type: string
-              enum: [establishment, customer, site]
+              enum: [establishment, customer, site, recipient_membership]
             target_id:
               $ref: '#/components/schemas/IdentityIdentifier'
-              description: The target must exist in the active tenant.
+              description: >-
+                The target must exist in the active tenant. A recipient_membership target identifies
+                one tenant membership for recipient discovery and administration of that discovery
+                grant. It supplies no authority over the recipient's other grants or resources.
 
     AccessGrant:
       type: object
@@ -2223,7 +2226,75 @@ components:
         data:
           type: array
           items:
-            $ref: '#/components/schemas/AccessAssignment'
+            $ref: '#/components/schemas/AccessAssignmentListEntry'
+
+    AccessAssignmentListEntry:
+      type: object
+      additionalProperties: false
+      required: [id, grant, revoked_at, revocable]
+      properties:
+        id:
+          $ref: '#/components/schemas/IdentityIdentifier'
+        grant:
+          $ref: '#/components/schemas/AccessGrant'
+        revoked_at:
+          $ref: '#/components/schemas/NullableApiTimestamp'
+        revocable:
+          type: boolean
+          description: >-
+            Advisory result for the current actor and this visible assignment. True only if
+            explicit revocation authority covers all of its targets and it is not expired or
+            revoked. The revoke operation rechecks its authority independently.
+
+    AccessRecipient:
+      type: object
+      additionalProperties: false
+      required: [membership_id, display_name, status]
+      properties:
+        membership_id:
+          $ref: '#/components/schemas/IdentityIdentifier'
+          description: An authorized recipient membership in the active Tenant.
+        display_name:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 255
+          pattern: '^[^@]+$'
+          description: Minimal display label, or null if no non-email label is available.
+        status:
+          type: string
+          enum: [active, planned, suspended]
+
+    AccessRecipientPage:
+      type: object
+      additionalProperties: false
+      required: [active_membership_id, data, next_cursor]
+      properties:
+        active_membership_id:
+          $ref: '#/components/schemas/IdentityIdentifier'
+          description: The active membership of the calling credential, for rejecting stale UI results.
+        data:
+          type: array
+          maxItems: 25
+          items:
+            $ref: '#/components/schemas/AccessRecipient'
+        next_cursor:
+          oneOf:
+            - $ref: '#/components/schemas/IdentityIdentifier'
+            - type: 'null'
+          description: >
+            The last visible membership on this page when another page exists. Null if there is no next page.
+
+    AccessAdministrationConflict:
+      type: object
+      additionalProperties: false
+      required: [message, code]
+      properties:
+        message:
+          type: string
+          const: Access administration changed concurrently. Refresh and try again.
+        code:
+          type: string
+          const: ACCESS_ADMINISTRATION_CONFLICT
 
     StartIdentityEmailOperation:
       type: object
@@ -8615,6 +8686,19 @@ components:
             message: Employee onboarding dossier must be complete before confirmation.
             code: UNPROCESSABLE_ENTITY
 
+    AccessAdministrationConflict:
+      description: The authoritative membership or assignment changed during the request. Refresh and retry explicitly.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/UiAuthorizationNoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AccessAdministrationConflict'
+          example:
+            message: Access administration changed concurrently. Refresh and try again.
+            code: ACCESS_ADMINISTRATION_CONFLICT
+
     TooManyRequests:
       description: Too Many Requests - Request throttled
       content:
@@ -10720,6 +10804,75 @@ paths:
         '500':
           $ref: '#/components/responses/SimpleInternalServerError'
 
+  /access-administration/recipients:
+    get:
+      summary: Select authorized access-administration recipients
+      description: |
+        Derive the Tenant from the authenticated credential's active membership. Require an effective
+        access_assignments.discover_recipients grant. A Tenant scope permits Tenant-wide discovery.
+        A recipient_membership scope permits discovery only of the specifically named membership.
+        Apply that authorization and recipient eligibility before search and pagination.
+        Active and planned recipients do not require Employee linkage or an existing assignment.
+        Suspended recipients additionally require explicit access_assignments.read authority covering
+        that membership. Selection and grant management do not lift suspension. Exclude ended,
+        detached, foreign and undiscoverable memberships. An exact search yields the same empty page
+        for all excluded recipients. This read grants no authority to read, grant or revoke assignments.
+      operationId: listAccessAdministrationRecipients
+      tags: [Access Control]
+      x-activation-issue: SecPal/api#3192
+      security:
+        - BearerAuth: []
+        - SessionAuth: []
+      parameters:
+        - name: search
+          in: query
+          description: Case-insensitive literal label search or exact recipient membership UUID.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+        - name: after
+          in: query
+          description: Continue after the previous page's next_cursor. Request each page against current authorization.
+          schema:
+            $ref: '#/components/schemas/IdentityIdentifier'
+      responses:
+        '200':
+          description: One page of authorized recipient choices in ascending membership identifier order.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/UiAuthorizationNoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessRecipientPage'
+              examples:
+                visible:
+                  value:
+                    active_membership_id: '550e8400-e29b-41d4-a716-446655440040'
+                    data:
+                      - membership_id: '550e8400-e29b-41d4-a716-446655440041'
+                        display_name: Alex Example
+                        status: planned
+                    next_cursor: null
+                unavailable:
+                  value:
+                    active_membership_id: '550e8400-e29b-41d4-a716-446655440040'
+                    data: []
+                    next_cursor: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/AccessAdministrationConflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/SimpleInternalServerError'
+
   /memberships/{membershipId}/access-assignments:
     parameters:
       - $ref: '#/components/parameters/MembershipId'
@@ -10735,7 +10888,7 @@ paths:
         - SessionAuth: []
       responses:
         '200':
-          description: Assignments within the actor's authorized scope.
+          description: Assignments within the actor's authorized scope with their specific revocation availability.
           content:
             application/json:
               schema:
@@ -10746,6 +10899,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AccessAdministrationConflict'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
@@ -10756,7 +10911,10 @@ paths:
         Require grant authority separate from the authority to invite. Every target must be
         in the active tenant and covered by an explicit delegation for the requested right.
         Scope and interval cannot exceed the actor's delegation. A role with no effective
-        permission cannot authorize access. Recompute membership state when the grant commits.
+        permission cannot authorize access. Recheck recipient eligibility under the account
+        fence before granting. A stale selection of an ended or detached recipient receives
+        the same not-found response as an unavailable recipient. A grant cannot lift suspension.
+        Recompute membership state when the grant commits.
       operationId: createMembershipAccessAssignment
       tags: [Access Control]
       security:
@@ -10794,6 +10952,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AccessAdministrationConflict'
         '422':
           $ref: '#/components/responses/ValidationError'
         '429':
@@ -10826,6 +10986,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AccessAdministrationConflict'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
