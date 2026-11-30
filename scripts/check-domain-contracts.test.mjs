@@ -3447,3 +3447,55 @@ test('projects exactly the authoritative contract start status for the linked on
     })
   }
 })
+
+test('binds minimal access recipients to explicit scope before filtering or paging', () => {
+  const operation = paths['/access-administration/recipients']?.get
+  assert.ok(operation, 'missing the access recipient selection operation')
+  assert.equal(operation['x-activation-issue'], 'SecPal/api#3192')
+  assert.deepEqual(operation.security, [
+    { BearerAuth: [] },
+    { SessionAuth: [] },
+  ])
+  assert.deepEqual(
+    operation.parameters.map(({ name, in: location }) => [name, location]),
+    [
+      ['search', 'query'],
+      ['after', 'query'],
+    ]
+  )
+  assert.match(operation.description, /access_assignments\.discover_recipients/)
+  assert.match(operation.description, /recipient_membership/)
+  assert.match(operation.description, /before search and pagination/)
+  const success = operation.responses['200']
+  assert.equal(
+    success.headers['Cache-Control'].$ref,
+    '#/components/headers/UiAuthorizationNoStore'
+  )
+  assert.equal(
+    success.content['application/json'].schema.$ref,
+    '#/components/schemas/AccessRecipientPage'
+  )
+  for (const [name, keys] of [
+    ['AccessRecipient', ['membership_id', 'display_name', 'status']],
+    ['AccessRecipientPage', ['active_membership_id', 'data', 'next_cursor']],
+  ]) {
+    assert.deepEqual(Object.keys(schemas[name].properties), keys)
+    assert.deepEqual(schemas[name].required, keys)
+    assert.equal(schemas[name].additionalProperties, false)
+  }
+  assert.deepEqual(schemas.AccessRecipient.properties.status.enum, [
+    'active',
+    'planned',
+    'suspended',
+  ])
+  assert.deepEqual(
+    Object.keys(schemas.AccessRecipient.properties.display_name),
+    ['type', 'minLength', 'maxLength', 'pattern', 'description']
+  )
+  assert.equal(schemas.AccessRecipientPage.properties.data.maxItems, 25)
+  assert.ok(
+    schemas.AccessScope.oneOf[1].properties.kind.enum.includes(
+      'recipient_membership'
+    )
+  )
+})
