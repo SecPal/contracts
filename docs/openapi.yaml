@@ -1958,6 +1958,136 @@ components:
             contains:
               $ref: '#/components/schemas/SelectedMembershipPredicate'
 
+    UiAuthorizationCoverage:
+      type: string
+      enum: [none, scoped, tenant]
+      description: |
+        Authority over the indicated collection or administrative action. Scoped coverage
+        is confined to effective resource scopes. Tenant coverage never crosses the selected
+        Tenant and remains subject to endpoint policy, record state, and payload checks.
+
+    UiAuthorizationContext:
+      type: object
+      additionalProperties: false
+      required: [membership_id, checked_at, expires_at]
+      properties:
+        membership_id:
+          type: string
+          format: uuid
+          description: The selected active membership of the credential used for this response.
+        checked_at:
+          $ref: '#/components/schemas/ApiTimestamp'
+        expires_at:
+          $ref: '#/components/schemas/ApiTimestamp'
+      description: |
+        Server evaluation time and upper validity bound. The server clips the bound to the
+        earliest known authority expiry, with a maximum lifetime of 30 seconds. Revocation
+        can take effect earlier. The client must discard unconfirmed, expired or superseded
+        results and refresh with its current credential. This is presentation data for online use.
+
+    UiCollectionAuthorization:
+      type: object
+      additionalProperties: false
+      required: [customers, sites, employees, establishments, activity_logs]
+      properties:
+        customers:
+          $ref: '#/components/schemas/UiAuthorizationCoverage'
+        sites:
+          $ref: '#/components/schemas/UiAuthorizationCoverage'
+        employees:
+          $ref: '#/components/schemas/UiAuthorizationCoverage'
+        establishments:
+          $ref: '#/components/schemas/UiAuthorizationCoverage'
+        activity_logs:
+          $ref: '#/components/schemas/UiAuthorizationCoverage'
+
+    UiAccessAdministration:
+      type: object
+      additionalProperties: false
+      description: Coverage of individual administration actions. Issuing or revoking a specific assignment has independent delegation and recipient checks.
+      required: [read, assign_permission, assign_role, assign_scope, revoke]
+      properties:
+        read:
+          $ref: '#/components/schemas/UiAuthorizationCoverage'
+        assign_permission:
+          $ref: '#/components/schemas/UiAuthorizationCoverage'
+        assign_role:
+          $ref: '#/components/schemas/UiAuthorizationCoverage'
+        assign_scope:
+          $ref: '#/components/schemas/UiAuthorizationCoverage'
+        revoke:
+          $ref: '#/components/schemas/UiAuthorizationCoverage'
+
+    UiTargetlessAction:
+      type: string
+      enum: [customers.create, sites.create, employees.create]
+      description: An entry action available without choosing an already authorized resource. Site creation in this list requires Tenant-wide authority.
+
+    MembershipUiAuthorization:
+      type: object
+      additionalProperties: false
+      required: [context, collections, targetless_actions, administration]
+      properties:
+        context:
+          $ref: '#/components/schemas/UiAuthorizationContext'
+        collections:
+          $ref: '#/components/schemas/UiCollectionAuthorization'
+        targetless_actions:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/UiTargetlessAction'
+        administration:
+          $ref: '#/components/schemas/UiAccessAdministration'
+
+    MembershipUiAuthorizationResponse:
+      type: object
+      additionalProperties: false
+      required: [authorization]
+      properties:
+        authorization:
+          oneOf:
+            - $ref: '#/components/schemas/MembershipUiAuthorization'
+            - type: 'null'
+
+    UiResourceKind:
+      type: string
+      enum: [customer, site, employee]
+
+    UiResourceAction:
+      type: string
+      enum:
+        - customers.transactional_edit
+        - customers.delete
+        - sites.update
+        - sites.delete
+        - employees.update
+        - employees.delete
+        - onboarding.confirm
+
+    ResourceUiAuthorization:
+      type: object
+      additionalProperties: false
+      required: [context, actions]
+      properties:
+        context:
+          $ref: '#/components/schemas/UiAuthorizationContext'
+        actions:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/UiResourceAction'
+
+    ResourceUiAuthorizationResponse:
+      type: object
+      additionalProperties: false
+      required: [authorization]
+      properties:
+        authorization:
+          oneOf:
+            - $ref: '#/components/schemas/ResourceUiAuthorization'
+            - type: 'null'
+
     SignInMembershipContext:
       description: |
         Selection at the end of sign-in. With several active memberships, ask waits for an
@@ -8656,6 +8786,14 @@ components:
         type: string
         const: no-store
 
+    UiAuthorizationNoStore:
+      description: Require private non-cacheable authorization presentation hints.
+      required: true
+      schema:
+        type: string
+        pattern: '^(?=.*\bno-store\b)(?=.*\bprivate\b)(?:no-store|private|no-cache|must-revalidate)(?:\s*,\s*(?:no-store|private|no-cache|must-revalidate))*$'
+      example: must-revalidate, no-cache, no-store, private
+
     PersonnelEvidenceCacheControl:
       description: Forbid storage by all caches. The additional private directive is allowed.
       required: true
@@ -9365,6 +9503,146 @@ paths:
           $ref: '#/components/responses/MembershipUnavailable'
         '422':
           $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/SimpleInternalServerError'
+
+  /auth/membership-context/ui-authorization:
+    get:
+      summary: Read UI authorization for the current membership
+      description: |
+        Project the current authenticated credential's selected active membership into minimal
+        online presentation hints. A credential without a selected active membership receives a
+        null projection. The response carries no grant internals, resource inventory, or rights
+        of other memberships. Each functional API request enforces its own authorization.
+        Read again after sign-in, session restoration or switching, before the projection expires,
+        and after relevant authorization failures. This projection grants neither offline authority
+        nor Work endpoint approval.
+      operationId: getMembershipUiAuthorization
+      tags: [Authentication]
+      security:
+        - BearerAuth: []
+        - SessionAuth: []
+      responses:
+        '200':
+          description: Presentation hints for this credential. Do not cache.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/UiAuthorizationNoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembershipUiAuthorizationResponse'
+              examples:
+                noSelection:
+                  summary: No selected active membership
+                  value:
+                    authorization: null
+                restrictedCustomer:
+                  summary: Customer collection scoped by a grant with no administrative access
+                  value:
+                    authorization:
+                      context:
+                        membership_id: '550e8400-e29b-41d4-a716-446655440010'
+                        checked_at: '2026-11-30T06:00:00Z'
+                        expires_at: '2026-11-30T06:00:30Z'
+                      collections:
+                        customers: scoped
+                        sites: none
+                        employees: none
+                        establishments: none
+                        activity_logs: none
+                      targetless_actions: []
+                      administration:
+                        read: none
+                        assign_permission: none
+                        assign_role: none
+                        assign_scope: none
+                        revoke: none
+                tenantCustomerAdministrator:
+                  summary: Tenant-wide customer management with scoped access assignment reads
+                  value:
+                    authorization:
+                      context:
+                        membership_id: '550e8400-e29b-41d4-a716-446655440010'
+                        checked_at: '2026-11-30T06:00:00Z'
+                        expires_at: '2026-11-30T06:00:05Z'
+                      collections:
+                        customers: tenant
+                        sites: none
+                        employees: none
+                        establishments: none
+                        activity_logs: none
+                      targetless_actions: [customers.create]
+                      administration:
+                        read: scoped
+                        assign_permission: none
+                        assign_role: none
+                        assign_scope: none
+                        revoke: none
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/SimpleInternalServerError'
+
+  /auth/membership-context/ui-authorization/{resourceKind}/{resourceId}:
+    get:
+      summary: Read UI authorization for a specific resource
+      description: |
+        Use the current credential's selected active membership to evaluate one resource already
+        identified by the client. The resource identifier only selects the target of a policy check.
+        No selection, a missing resource, and an unreadable resource yield the same null projection.
+        A visible resource can have an empty actions list. Action hints describe the current record.
+        Updates can require additional authority over a proposed relationship or scope.
+        No identifier is echoed. Each functional request independently enforces its server policy.
+      operationId: getResourceUiAuthorization
+      tags: [Authentication]
+      security:
+        - BearerAuth: []
+        - SessionAuth: []
+      parameters:
+        - name: resourceKind
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UiResourceKind'
+        - name: resourceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Presentation hints for this credential and visible resource. Do not cache.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/UiAuthorizationNoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceUiAuthorizationResponse'
+              examples:
+                unavailable:
+                  summary: No resource-specific projection
+                  value:
+                    authorization: null
+                editableCustomer:
+                  summary: Existing customer is eligible for transactional editing
+                  value:
+                    authorization:
+                      context:
+                        membership_id: '550e8400-e29b-41d4-a716-446655440010'
+                        checked_at: '2026-11-30T06:00:00Z'
+                        expires_at: '2026-11-30T06:00:30Z'
+                      actions: [customers.transactional_edit]
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
