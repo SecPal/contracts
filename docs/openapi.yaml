@@ -2020,8 +2020,13 @@ components:
 
     UiTargetlessAction:
       type: string
-      enum: [customers.create, sites.create, employees.create]
-      description: An entry action available without choosing an already authorized resource. Site creation in this list requires Tenant-wide authority.
+      enum:
+        [customers.create, sites.create, employees.create, memberships.invite]
+      description: >-
+        An entry action available without choosing an already authorized resource.
+        Site creation and memberships.invite in this list require Tenant-wide authority.
+        Invitation availability does not establish authority to link an Employee or
+        delegate a proposed grant. The issue operation independently checks each action.
 
     MembershipUiAuthorization:
       type: object
@@ -2392,27 +2397,38 @@ components:
           type: string
           format: password
 
+    InvitationAddress:
+      type: string
+      format: email
+      maxLength: 254
+
+    InvitationGrants:
+      type: array
+      uniqueItems: true
+      items:
+        $ref: '#/components/schemas/AccessGrant'
+
     InviteMemberRequest:
-      type: object
-      additionalProperties: false
-      required: [email, grants]
-      properties:
-        email:
-          type: string
-          format: email
-          maxLength: 254
-        employee_id:
-          $ref: '#/components/schemas/IdentityIdentifier'
-          description: Exact Employee in the active Tenant. Setting this field requires explicit authority to establish the linkage, in addition to invitation issuance and delegation of every planned grant.
-        grants:
-          type: array
-          uniqueItems: true
-          items:
-            $ref: '#/components/schemas/AccessGrant'
-      anyOf:
-        - required: [employee_id]
-        - properties:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [email, employee_id, grants]
+          properties:
+            email:
+              $ref: '#/components/schemas/InvitationAddress'
+            employee_id:
+              $ref: '#/components/schemas/IdentityIdentifier'
+              description: Exact Employee in the active Tenant. Setting this field requires explicit authority to establish the linkage, in addition to invitation issuance and delegation of every planned grant.
             grants:
+              $ref: '#/components/schemas/InvitationGrants'
+        - type: object
+          additionalProperties: false
+          required: [email, grants]
+          properties:
+            email:
+              $ref: '#/components/schemas/InvitationAddress'
+            grants:
+              $ref: '#/components/schemas/InvitationGrants'
               minItems: 1
 
     EmployeeLinkProof:
@@ -11035,6 +11051,19 @@ paths:
                   email: new.employee@secpal.dev
                   employee_id: '550e8400-e29b-41d4-a716-446655440000'
                   grants: []
+              employeeInvitationWithGrant:
+                summary: Link an Employee and delegate one planned access grant
+                value:
+                  email: new.employee@secpal.dev
+                  employee_id: '550e8400-e29b-41d4-a716-446655440000'
+                  grants:
+                    - right:
+                        kind: permission
+                        name: onboarding.self.read
+                      scopes:
+                        - kind: linked_employee
+                      valid_from: '2027-01-15T10:00:00Z'
+                      valid_until: null
       responses:
         '202':
           $ref: '#/components/responses/IdentityRequestAccepted'

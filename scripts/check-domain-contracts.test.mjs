@@ -3356,6 +3356,9 @@ test('binds UI authorization to the selected credential without projecting resou
   assert.doesNotMatch('public, no-store, private', cacheControl)
   assert.doesNotMatch('private, no-cache', cacheControl)
   assert.equal(summary.parameters, undefined)
+  assert.ok(schemas.UiTargetlessAction.enum.includes('memberships.invite'))
+  assert.match(schemas.UiTargetlessAction.description, /memberships\.invite/)
+  assert.match(schemas.UiTargetlessAction.description, /Tenant-wide/)
   assert.deepEqual(
     resource.parameters.map((parameter) => [parameter.name, parameter.in]),
     [
@@ -3403,6 +3406,44 @@ test('binds UI authorization to the selected credential without projecting resou
     'email',
     'emailVerified',
   ])
+})
+
+test('invitation issuance uses disjoint, closed request variants for generated clients', () => {
+  const operation = paths['/invitations'].post
+  const request = operation.requestBody.content['application/json']
+  assert.equal(request.schema.$ref, '#/components/schemas/InviteMemberRequest')
+  const variants = schemas.InviteMemberRequest.oneOf
+  assert.equal(variants?.length, 2)
+  const [employee, external] = variants
+  for (const schema of variants) {
+    assert.equal(schema.type, 'object')
+    assert.equal(schema.additionalProperties, false)
+    assert.deepEqual(schema.required, Object.keys(schema.properties))
+  }
+  assert.deepEqual(employee.required, ['email', 'employee_id', 'grants'])
+  assert.deepEqual(external.required, ['email', 'grants'])
+  assert.equal(
+    employee.properties.grants.$ref,
+    '#/components/schemas/InvitationGrants'
+  )
+  assert.equal(
+    external.properties.grants.$ref,
+    '#/components/schemas/InvitationGrants'
+  )
+  assert.equal(external.properties.grants.minItems, 1)
+  assert.equal(schemas.InvitationGrants.uniqueItems, true)
+  assert.equal(
+    schemas.InvitationGrants.items.$ref,
+    '#/components/schemas/AccessGrant'
+  )
+  assert.deepEqual(request.examples.employeeInvitation.value.grants, [])
+  assert.ok(request.examples.employeeInvitationWithGrant.value.employee_id)
+  assert.equal(
+    request.examples.employeeInvitationWithGrant.value.grants.length,
+    1
+  )
+  assert.equal(request.examples.ordinaryInvitation.value.employee_id, undefined)
+  assert.equal(request.examples.ordinaryInvitation.value.grants.length, 1)
 })
 
 test('projects exactly the authoritative contract start status for the linked onboarding employee', () => {
