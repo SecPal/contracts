@@ -449,6 +449,51 @@ if (
   )
 }
 
+function isClosedInvitationObject(schema, required, fields) {
+  return (
+    schema?.type === 'object' &&
+    schema.additionalProperties === false &&
+    isDeepStrictEqual(schema.required, required) &&
+    isDeepStrictEqual(Object.keys(schema.properties ?? {}).sort(), fields)
+  )
+}
+
+function isInvitationIssueRequest(schema, externalFields, employeeFields) {
+  if (
+    !Array.isArray(schema?.oneOf) ||
+    schema.oneOf.length !== 2 ||
+    !isDeepStrictEqual(Object.keys(schema), ['oneOf'])
+  ) {
+    return false
+  }
+  const [employee, external] = schema.oneOf
+  const grantRef = { $ref: '#/components/schemas/InvitationGrants' }
+  const addressRef = { $ref: '#/components/schemas/InvitationAddress' }
+  return (
+    isClosedInvitationObject(employee, employeeFields, employeeFields) &&
+    isClosedInvitationObject(external, externalFields, externalFields) &&
+    isDeepStrictEqual(employee.properties.email, addressRef) &&
+    isDeepStrictEqual(external.properties.email, addressRef) &&
+    employee.properties.employee_id?.$ref ===
+      '#/components/schemas/IdentityIdentifier' &&
+    isDeepStrictEqual(employee.properties.grants, grantRef) &&
+    isDeepStrictEqual(external.properties.grants, {
+      ...grantRef,
+      minItems: 1,
+    }) &&
+    isDeepStrictEqual(schemas.InvitationAddress, {
+      type: 'string',
+      format: 'email',
+      maxLength: 254,
+    }) &&
+    isDeepStrictEqual(schemas.InvitationGrants, {
+      type: 'array',
+      uniqueItems: true,
+      items: { $ref: '#/components/schemas/AccessGrant' },
+    })
+  )
+}
+
 for (const [
   method,
   uri,
@@ -462,6 +507,14 @@ for (const [
   const operation = paths[uri][method]
   const request = schemas[schema]
   const label = `${method.toUpperCase()} ${uri}`
+  const validRequest =
+    uri === '/invitations'
+      ? isInvitationIssueRequest(request, required, expectedFields)
+      : isClosedInvitationObject(request, required, expectedFields) &&
+        isDeepStrictEqual(request.properties.employee_proof, {
+          $ref: '#/components/schemas/EmployeeLinkProof',
+          writeOnly: true,
+        })
   if (
     operation['x-activation-issue'] !== 'SecPal/api#3115' ||
     operationKeys.has(label) ||
@@ -471,18 +524,7 @@ for (const [
     ]) ||
     operation.requestBody.content['application/json']?.schema?.$ref !==
       `#/components/schemas/${schema}` ||
-    request?.type !== 'object' ||
-    request.additionalProperties !== false ||
-    !isDeepStrictEqual(request.required, required) ||
-    !isDeepStrictEqual(
-      Object.keys(request.properties ?? {}).sort(),
-      expectedFields
-    ) ||
-    (uri !== '/invitations' &&
-      !isDeepStrictEqual(request.properties.employee_proof, {
-        $ref: '#/components/schemas/EmployeeLinkProof',
-        writeOnly: true,
-      }))
+    !validRequest
   ) {
     contractErrors.push(
       `${label} must preserve the staged invitation request and Employee proof boundary.`
