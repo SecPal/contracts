@@ -3493,6 +3493,20 @@ test('binds minimal access recipients to explicit scope before filtering or pagi
     ['type', 'minLength', 'maxLength', 'pattern', 'description']
   )
   assert.equal(schemas.AccessRecipientPage.properties.data.maxItems, 25)
+  const assignments = paths['/memberships/{membershipId}/access-assignments']
+  for (const request of [
+    operation,
+    assignments.get,
+    assignments.post,
+    paths['/memberships/{membershipId}/access-assignments/{assignmentId}']
+      .delete,
+  ]) {
+    assert.equal(
+      request.responses['409'].$ref,
+      '#/components/responses/AccessAdministrationConflict'
+    )
+  }
+  assert.match(assignments.post.description, /Recheck recipient eligibility/)
   assert.ok(
     schemas.AccessScope.oneOf[1].properties.kind.enum.includes(
       'recipient_membership'
