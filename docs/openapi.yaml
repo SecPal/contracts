@@ -2134,19 +2134,49 @@ components:
         preference:
           $ref: '#/components/schemas/MembershipPreference'
 
-    NativeMembershipSwitchResponse:
+    NativeAdoptionRevision:
+      type: string
+      format: uuid
+      description: An opaque server-issued revision bound to one exact native credential.
+
+    PrepareNativeMembershipAdoption:
       type: object
       additionalProperties: false
-      required: [token, membership_context]
+      required: [membership_id, revision]
+      properties:
+        membership_id:
+          $ref: '#/components/schemas/IdentityIdentifier'
+        revision:
+          $ref: '#/components/schemas/NativeAdoptionRevision'
+
+    PreparedNativeMembershipAdoption:
+      type: object
+      additionalProperties: false
+      required: [token, prepare_expires_at]
       properties:
         token:
           type: string
           minLength: 1
+          format: password
           description: >-
-            Replacement bearer token bound to the selected membership and the existing native credential
-            context.
-        membership_context:
-          $ref: '#/components/schemas/MembershipContext'
+            Candidate bearer returned once for durable native storage. Until confirmation commits,
+            it is accepted only for the exact adoption or cancellation operation.
+        prepare_expires_at:
+          type: string
+          format: date-time
+          description: The earlier of two minutes after preparation and the predecessor's absolute expiry.
+
+    NativeAdoptionConflict:
+      type: object
+      additionalProperties: false
+      required: [message, code]
+      properties:
+        message:
+          type: string
+          const: This credential adoption revision is unavailable.
+        code:
+          type: string
+          const: ADOPTION_CONFLICT
 
     AccessRight:
       type: object
@@ -8053,6 +8083,13 @@ components:
             - DUPLICATE_RESOURCE
 
   parameters:
+    NativeAdoptionRevision:
+      name: revision
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/NativeAdoptionRevision'
+
     ActivityId:
       name: activity
       in: path
@@ -8215,6 +8252,42 @@ components:
         format: uuid
 
   responses:
+    NativeAdoptionPrepareConflict:
+      description: The target is unavailable or the revision is stale, consumed, or competing. Do not cache.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/IdentityNoStore'
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: '#/components/schemas/MembershipUnavailable'
+              - $ref: '#/components/schemas/NativeAdoptionConflict'
+          examples:
+            cannotSelect:
+              value:
+                message: This membership is unavailable.
+                code: MEMBERSHIP_UNAVAILABLE
+            cannotPrepare:
+              value:
+                message: This credential adoption revision is unavailable.
+                code: ADOPTION_CONFLICT
+
+    NativeAdoptionAcknowledged:
+      description: The exact adoption was confirmed or cancelled. Do not cache.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/IdentityNoStore'
+
+    NativeAdoptionUnauthorized:
+      description: The supplied credential or proof cannot authorize this operation. Do not cache.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/IdentityNoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SimpleMessageResponse'
     PersonnelEvidenceUnavailable:
       description: The action or target is unavailable in the current context. Missing, unauthorized and blocked evidence share the same response.
       content:
@@ -8932,6 +9005,13 @@ components:
       example: no-store, private
 
   securitySchemes:
+    NativeAdoptionProof:
+      type: http
+      scheme: bearer
+      bearerFormat: SecPal native credential adoption proof
+      description: >-
+        The exact candidate from preparation, or the same credential as current successor
+        when the confirmation receipt matches. This scheme is exclusive to the dedicated routes.
     BearerAuth:
       type: http
       scheme: bearer
@@ -9518,6 +9598,8 @@ paths:
         Read the current context and the caller's own active and planned memberships.
         Available before a context is selected. Never resolve a context from a caller-supplied
         tenant, route identifier, header, or query parameter.
+        An eligible native bearer receives a preparation revision only when it has no live
+        prepared attempt. A browser session never receives this header.
       operationId: getMembershipContext
       tags: [Authentication]
       security:
@@ -9529,6 +9611,10 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/IdentityNoStore'
+            SecPal-Adoption-Revision:
+              description: Available native preparation revision. Absent for browsers or during live preparation.
+              schema:
+                $ref: '#/components/schemas/NativeAdoptionRevision'
           content:
             application/json:
               schema:
@@ -9779,14 +9865,15 @@ paths:
 
   /auth/token/membership-context:
     put:
-      summary: Select or switch the native membership context
+      summary: Prepare a native membership credential
       description: |
-        Apply the same membership eligibility and atomic cache invalidation as browser switching.
-        Replace the old bearer token atomically; the old token cannot authorize further online
-        work. Failure issues no replacement and exposes no target data. The native device or
-        endpoint's existing trust authority is separate and must still be established independently.
-        A successful switch does not approve or revoke a device or imply delivery of offline notice.
-      operationId: selectNativeMembership
+        Use the current native bearer and the server-issued preparation revision. The broker
+        must durably fence the predecessor before sending this request. A successful response
+        consumes that revision and returns a candidate exactly once. Duplicate or competing
+        requests cannot reveal its secret or extend its deadline. The predecessor stays current
+        until confirmation commits. A definitive unavailable target consumes the revision and
+        leaves the predecessor unchanged.
+      operationId: prepareNativeMembershipAdoption
       tags: [Authentication]
       security:
         - BearerAuth: []
@@ -9795,24 +9882,91 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/SelectMembershipRequest'
+              $ref: '#/components/schemas/PrepareNativeMembershipAdoption'
+            example:
+              membership_id: '550e8400-e29b-41d4-a716-446655440010'
+              revision: '09b554e6-38ce-48cb-965b-98fbc566dfe9'
       responses:
         '200':
           description: >-
-            Replacement bearer token and committed membership context. Do not cache.
+            Prepared candidate and preparation deadline. Do not cache.
           headers:
             Cache-Control:
               $ref: '#/components/headers/IdentityNoStore'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/NativeMembershipSwitchResponse'
+                $ref: '#/components/schemas/PreparedNativeMembershipAdoption'
+              example:
+                token: '420|example-candidate-proof'
+                prepare_expires_at: '2026-12-01T10:02:00Z'
         '401':
-          $ref: '#/components/responses/Unauthorized'
+          $ref: '#/components/responses/NativeAdoptionUnauthorized'
         '409':
-          $ref: '#/components/responses/MembershipUnavailable'
+          $ref: '#/components/responses/NativeAdoptionPrepareConflict'
         '422':
           $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/SimpleInternalServerError'
+
+  /auth/token/membership-context/adoptions/{revision}/confirm:
+    parameters:
+      - $ref: '#/components/parameters/NativeAdoptionRevision'
+    post:
+      summary: Confirm durable adoption of a native credential
+      description: |
+        Send the exact candidate only after durably encrypting it locally. Confirmation atomically
+        activates the successor and revokes its exact predecessor. It retains the original
+        absolute credential expiry and leaves independent credentials intact. Repeating the same
+        confirmation returns 204 while that exact successor binding remains current.
+        After 204, verify the live membership context before promoting the credential in the broker.
+      operationId: confirmNativeMembershipAdoption
+      tags: [Authentication]
+      security:
+        - NativeAdoptionProof: []
+      responses:
+        '204':
+          $ref: '#/components/responses/NativeAdoptionAcknowledged'
+        '401':
+          $ref: '#/components/responses/NativeAdoptionUnauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/SimpleInternalServerError'
+
+  /auth/token/membership-context/adoptions/{revision}:
+    parameters:
+      - $ref: '#/components/parameters/NativeAdoptionRevision'
+    delete:
+      summary: Cancel or release a native credential adoption
+      description: |
+        The exact current predecessor receives 204 for its matching unused or prepared revision,
+        and when retrying its most recently withdrawn revision. This consumes the revision even
+        when cancellation arrives before preparation. Once confirmation commits, the predecessor
+        receives 401 and cannot release the successor.
+
+        The exact candidate receives 204 while withdrawing its matching retained preparation,
+        including after its deadline if that preparation has yet to be cleaned up. If confirmation
+        won the race, the same bearer and revision receive 204 when revoking that exact successor.
+        After release or expiry removes the applicable proof, retries receive the same neutral 401
+        as unknown or mismatched proofs. No later successor or independent credential is affected.
+
+        After losing a prepare response, require 204 with the exact predecessor and then read its
+        live context before removing the native fence. During logout, a known candidate's 204 or
+        neutral 401 is terminal only for its immutable release intent at the original authenticated
+        HTTPS origin. Retain the intent on unknown or transient outcomes.
+      operationId: cancelNativeMembershipAdoption
+      tags: [Authentication]
+      security:
+        - NativeAdoptionProof: []
+        - BearerAuth: []
+      responses:
+        '204':
+          $ref: '#/components/responses/NativeAdoptionAcknowledged'
+        '401':
+          $ref: '#/components/responses/NativeAdoptionUnauthorized'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
