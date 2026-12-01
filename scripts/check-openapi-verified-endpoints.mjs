@@ -134,7 +134,17 @@ const MEMBERSHIP_IDENTITY_OPERATIONS = [
     '/auth/token/membership-context',
     nativeWriteSecurity,
     '409',
-    'MembershipUnavailable',
+    'NativeAdoptionPrepareConflict',
+  ],
+  [
+    'post',
+    '/auth/token/membership-context/adoptions/{revision}/confirm',
+    [{ NativeAdoptionProof: [] }],
+  ],
+  [
+    'delete',
+    '/auth/token/membership-context/adoptions/{revision}',
+    [{ NativeAdoptionProof: [] }, ...nativeWriteSecurity],
   ],
   ['put', '/me/membership-preference', writeSecurity],
   ['get', '/memberships/{membershipId}/access-assignments', readSecurity],

@@ -22,25 +22,68 @@ const json = (operation, status) =>
   operation.responses[status].content['application/json']
 const request = (operation) => operation.requestBody.content['application/json']
 
-test('keeps browser switching separate from bearer replacement and neutral stale targets', () => {
+test('keeps browser switching separate from native credential preparation and adoption', () => {
   const browserSwitch = paths[contextPath]?.put
   const nativeSwitch = paths[nativeContextPath]?.put
   assert.ok(browserSwitch, 'missing browser membership switch')
   assert.ok(nativeSwitch, 'missing native membership switch')
   assert.deepEqual(browserSwitch.security, [{ SessionAuth: [], CsrfToken: [] }])
   assert.deepEqual(nativeSwitch.security, [{ BearerAuth: [] }])
-  assert.deepEqual(request(browserSwitch).schema, request(nativeSwitch).schema)
+  assert.equal(
+    request(browserSwitch).schema.$ref,
+    '#/components/schemas/SelectMembershipRequest'
+  )
+  assert.equal(
+    request(nativeSwitch).schema.$ref,
+    '#/components/schemas/PrepareNativeMembershipAdoption'
+  )
   assert.equal(
     json(browserSwitch, '200').schema.$ref,
     '#/components/schemas/MembershipContext'
   )
   assert.equal(
     json(nativeSwitch, '200').schema.$ref,
-    '#/components/schemas/NativeMembershipSwitchResponse'
+    '#/components/schemas/PreparedNativeMembershipAdoption'
   )
-  assert.deepEqual(
-    browserSwitch.responses['409'],
-    nativeSwitch.responses['409']
+  assert.ok(
+    paths[contextPath].get.responses['200'].headers['SecPal-Adoption-Revision']
+  )
+  const adoptionPath = `${nativeContextPath}/adoptions/{revision}`
+  const confirm = paths[`${adoptionPath}/confirm`]?.post
+  const cancel = paths[adoptionPath]?.delete
+  assert.deepEqual(confirm?.security, [{ NativeAdoptionProof: [] }])
+  assert.deepEqual(cancel?.security, [
+    { NativeAdoptionProof: [] },
+    { BearerAuth: [] },
+  ])
+  for (const operation of [nativeSwitch, confirm, cancel]) {
+    assert.ok(operation.responses['401'])
+  }
+  for (const operation of [confirm, cancel]) {
+    const response = spec.components.responses.NativeAdoptionAcknowledged
+    assert.equal(
+      operation.responses['204'].$ref,
+      '#/components/responses/NativeAdoptionAcknowledged'
+    )
+    assert.ok(response.headers['Cache-Control'])
+    assert.equal(response.content, undefined)
+  }
+  const schemas = spec.components.schemas
+  assert.deepEqual(schemas.PrepareNativeMembershipAdoption.required, [
+    'membership_id',
+    'revision',
+  ])
+  assert.deepEqual(schemas.PreparedNativeMembershipAdoption.required, [
+    'token',
+    'prepare_expires_at',
+  ])
+  assert.equal(
+    schemas.PreparedNativeMembershipAdoption.additionalProperties,
+    false
+  )
+  assert.equal(
+    spec.components.schemas.NativeMembershipSwitchResponse,
+    undefined
   )
 })
 
