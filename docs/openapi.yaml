@@ -9942,12 +9942,21 @@ paths:
     delete:
       summary: Cancel or release a native credential adoption
       description: |
-        The exact predecessor can withdraw the matching preparation or consume an unused revision
-        before a delayed prepare arrives. The exact candidate can withdraw its preparation or
-        revoke the successor identified by the matching confirmation receipt. No later successor
-        or independent credential is affected. After losing a prepare response, cancel with the
-        predecessor before reading its live context and removing the native fence. During logout,
-        retain any known candidate until its scoped release has a definitive outcome.
+        The exact current predecessor receives 204 for its matching unused or prepared revision,
+        and when retrying its most recently withdrawn revision. This consumes the revision even
+        when cancellation arrives before preparation. Once confirmation commits, the predecessor
+        receives 401 and cannot release the successor.
+
+        The exact candidate receives 204 while withdrawing its matching retained preparation,
+        including after its deadline if that preparation has yet to be cleaned up. If confirmation
+        won the race, the same bearer and revision receive 204 when revoking that exact successor.
+        After release or expiry removes the applicable proof, retries receive the same neutral 401
+        as unknown or mismatched proofs. No later successor or independent credential is affected.
+
+        After losing a prepare response, require 204 with the exact predecessor and then read its
+        live context before removing the native fence. During logout, a known candidate's 204 or
+        neutral 401 is terminal only for its immutable release intent at the original authenticated
+        HTTPS origin. Retain the intent on unknown or transient outcomes.
       operationId: cancelNativeMembershipAdoption
       tags: [Authentication]
       security:
