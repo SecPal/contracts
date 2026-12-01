@@ -36,7 +36,7 @@
     },
     "markdownlint-cli": {
       "smol-toml": "1.9.1",
-      "minimatch": "11.0.3",
+      "minimatch": "11.0.10",
       "markdownlint": {
         "re2js": "2.8.7"
       }
