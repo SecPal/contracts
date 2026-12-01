@@ -223,6 +223,23 @@ test('validates allowed and denied wire values with the locked OpenAPI validator
       },
     },
   }
+  const nativePrepare = candidate.paths[nativeContextPath].put
+  const nativeBody = request(nativePrepare)
+  nativeBody.examples = {
+    validNativePreparation: { value: nativeBody.example },
+    preparationWithoutRevision: {
+      value: { membership_id: active.membership_id },
+    },
+  }
+  delete nativeBody.example
+  const prepared = json(nativePrepare, '200')
+  prepared.examples = {
+    validNativeCandidate: { value: prepared.example },
+    candidateWithProjection: {
+      value: { ...prepared.example, membership_context: singleActive.value },
+    },
+  }
+  delete prepared.example
   const grant = request(paths[assignmentsPath].post).examples.multipleTargets
     .value
   request(candidate.paths[assignmentsPath].post).examples = {
@@ -290,6 +307,8 @@ test('validates allowed and denied wire values with the locked OpenAPI validator
       'singleWithoutActivation',
       'tenantAlias',
       'tenantOverride',
+      'preparationWithoutRevision',
+      'candidateWithProjection',
       'emptyScope',
       'missingTarget',
       'tenantScopeOverride',
@@ -306,6 +325,8 @@ test('validates allowed and denied wire values with the locked OpenAPI validator
     for (const name of [
       ...Object.keys(context.examples),
       'readAfterExplicitSelection',
+      'validNativePreparation',
+      'validNativeCandidate',
       'signedInGlobalOnly',
       'signedInWithOne',
       'signedInAsk',
