@@ -29,21 +29,21 @@ function runDomainCheck(files) {
   }
 }
 
-test('rejects the retired changelog host even when documentation cites the checker', () => {
+test('rejects an unapproved subdomain even when documentation cites the checker', () => {
   const result = runDomainCheck({
     'deployment.md':
-      'The old host changelog.secpal.app must not be deployed; see scripts/check-domains.sh.\n',
+      'The unapproved host dev-test.secpal.app is mentioned beside scripts/check-domains.sh.\n',
   })
 
   assert.equal(result.status, 1, result.stderr)
-  assert.match(result.stdout, /changelog\.secpal\.app/)
+  assert.match(result.stdout, /dev-test\.secpal\.app/)
 })
 
-test('rejects the retired changelog host when an allowed host shares the line', () => {
+test('rejects an unapproved subdomain when an allowed host shares the line', () => {
   const result = runDomainCheck({
-    'migration.md': 'Migrate from changelog.secpal.app to secpal.app.\n',
+    'migration.md': 'Hosts: dev-test.secpal.app and secpal.app.\n',
   })
 
   assert.equal(result.status, 1, result.stderr)
-  assert.match(result.stdout, /changelog\.secpal\.app/)
+  assert.match(result.stdout, /dev-test\.secpal\.app/)
 })

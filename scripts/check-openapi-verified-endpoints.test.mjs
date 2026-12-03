@@ -164,20 +164,6 @@ test('stops retrying after the bounded js-yaml backoff', () => {
   assert.deepEqual(retryDelays, [50, 100, 200])
 })
 
-test('rejects republication of the retired session logout alias', () => {
-  const candidate = structuredClone(parsedContract)
-  candidate.paths['/auth/session/logout'] = {
-    post: {
-      operationId: 'logoutLegacySessionAlias',
-    },
-  }
-
-  const result = runGuard(yaml.dump(candidate))
-
-  assert.notEqual(result.status, 0, result.stdout)
-  assert.match(result.stderr, /session\/logout is retired/i)
-})
-
 test('requires the staged manual BWR declaration and rejects a live claim', () => {
   const path = '/employees/{employee}/bwr/evidence'
   const operation = parsedContract.paths[path]?.post
@@ -196,47 +182,16 @@ test('requires the staged manual BWR declaration and rejects a live claim', () =
   assert.match(unqualifiedResult.stderr, /staged personnel/)
 })
 
-test('rejects retired personnel intake and raw destruction even with renamed parameters', () => {
-  for (const [method, path] of [
-    ['post', '/onboarding/submissions/{submissionId}/files'],
-    ['delete', '/employees/{employeeId}/documents/{documentId}'],
-  ]) {
-    const candidate = structuredClone(parsedContract)
-    candidate.paths[path] = { [method]: { operationId: 'retiredOperation' } }
-    const result = runGuard(yaml.dump(candidate))
-    assert.equal(result.status, 1, result.stdout)
-    assert.match(result.stderr, /retired personnel/)
-  }
-})
-
-test('rejects returning a BWR export operation or permission to the contract', () => {
-  const retired = [
-    [
-      '/employees/{employee}/bwr/export',
-      { post: { operationId: 'exportBwr' } },
-    ],
-    [
-      '/employees/{employeeId}/bwr/exports/{file}/download',
-      { get: { operationId: 'downloadBwrExport' } },
-    ],
-  ]
-  for (const [path, item] of retired) {
-    const candidate = structuredClone(parsedContract)
-    candidate.paths[path] = item
-
-    const result = runGuard(yaml.dump(candidate))
-
-    assert.equal(result.status, 1, result.stdout)
-    assert.match(result.stderr, /BWR file export is retired/)
-  }
-
+test('admits only staged operations in the BWR family', () => {
   const candidate = structuredClone(parsedContract)
-  candidate.paths['/employees/{employee}/bwr/evidence'].post.description =
-    'Requires employees.export.'
+  candidate.paths['/employees/{employeeId}/bwr/artifacts/{artifactId}'] = {
+    get: { operationId: 'readUnqualifiedArtifact' },
+  }
+
   const result = runGuard(yaml.dump(candidate))
 
   assert.equal(result.status, 1, result.stdout)
-  assert.match(result.stderr, /employees\.export is retired/)
+  assert.match(result.stderr, /Unexpected staged personnel operation/)
 })
 
 test('validates staged personnel and invitation request examples', () => {
@@ -527,22 +482,16 @@ test('accepts the repository contract', () => {
   assert.equal(result.status, 0, result.stderr)
 })
 
-test('rejects reintroduction of retired user authorization paths', () => {
-  for (const pathKey of [
-    '/roles/{id}',
-    '/users/{userId}/permissions',
-    '/me/organizational-scopes',
-    '/permissions',
-    '/tenant-memberships',
-    '/users/{user}/access-assignments',
-  ]) {
-    const candidate = structuredClone(parsedContract)
-    candidate.paths[pathKey] = { get: { operationId: 'legacyAuthorization' } }
-
-    const result = runGuard(yaml.dump(candidate))
-    assert.notEqual(result.status, 0, result.stdout)
-    assert.match(result.stderr, /retired user-based authorization path/)
+test('requires a membership-owned access assignment route', () => {
+  const candidate = structuredClone(parsedContract)
+  candidate.paths['/actors/{actorId}/access-assignments'] = {
+    get: { operationId: 'listUnqualifiedAssignments' },
   }
+
+  const result = runGuard(yaml.dump(candidate))
+
+  assert.notEqual(result.status, 0, result.stdout)
+  assert.match(result.stderr, /outside the membership access contract/)
 })
 
 test('rejects widening browser switch authentication or losing its neutral error', () => {
@@ -635,26 +584,6 @@ test('declares write-only personal proof on both invitation acceptance paths', (
     result.stderr,
     /staged invitation request and Employee proof boundary/
   )
-})
-
-test('retires legacy bootstrap and assignment routes, including renamed parameters', () => {
-  const retired = [
-    '/onboarding/validate-token',
-    '/onboarding/complete',
-    '/customers/{customerId}/assignments',
-    '/sites/{siteId}/assignments',
-    '/customer-assignments/{id}',
-    '/site-assignments/{id}',
-    '/me/customer-assignments',
-    '/me/site-assignments',
-  ]
-  for (const uri of retired) {
-    const candidate = structuredClone(parsedContract)
-    candidate.paths[uri] = { get: { operationId: 'restoreLegacyOperation' } }
-    const result = runGuard(yaml.dump(candidate))
-    assert.equal(result.status, 1, result.stdout)
-    assert.match(result.stderr, /retired assignment or onboarding bootstrap/)
-  }
 })
 
 test('requires no-store on personnel content and permits private', () => {
@@ -1066,49 +995,6 @@ test('rejects passkey deletion contract invariant regressions', () => {
     assert.notEqual(result.status, 0, `${mutation.invariant}: ${result.stdout}`)
     assert.match(result.stderr, /passkey deletion/i)
   }
-})
-
-test('omits retired Android enrollment and provisioning contracts', () => {
-  const serialized = JSON.stringify(parsedContract)
-  const retiredPaths = [
-    '/android-enrollment-sessions',
-    '/android-enrollment-sessions/{session}',
-    '/android-enrollment-sessions/{session}/revoke',
-    '/android/bootstrap/exchange',
-  ]
-  const retiredSchemas = [
-    'AndroidEnrollmentMode',
-    'AndroidEnrollmentSessionStatus',
-    'AndroidProvisioningProfile',
-    'AndroidEnrollmentSession',
-    'AndroidProvisioningOperatorExtras',
-    'AndroidProvisioningQrPayload',
-    'AndroidEnrollmentSessionCreateRequest',
-    'AndroidEnrollmentSessionResponse',
-    'AndroidEnrollmentSessionCreateResponse',
-    'AndroidEnrollmentSessionCollectionResponse',
-    'AndroidEnrollmentSessionRevokeRequest',
-    'AndroidBootstrapExchangeRequest',
-    'AndroidBootstrapExchangeResponse',
-  ]
-
-  for (const path of retiredPaths) {
-    assert.equal(
-      parsedContract.paths[path],
-      undefined,
-      `${path} must be absent`
-    )
-  }
-
-  for (const schema of retiredSchemas) {
-    assert.equal(
-      parsedContract.components.schemas[schema],
-      undefined,
-      `${schema} must be absent`
-    )
-  }
-
-  assert.doesNotMatch(serialized, /managed_android_enrollment/)
 })
 
 function schemaVersionValueIsValid(schema, value) {

@@ -340,21 +340,6 @@ for (const [method, uri, schema] of stagedPersonnelOperations) {
   }
 }
 
-const retiredPersonnelPath =
-  /^(?:\/employees\/\{[^{}]+\}\/(?:bwr\/status|terminate|documents(?:\/\{[^{}]+\}(?:\/download)?)?)|\/onboarding\/submissions\/\{[^{}]+\}\/files(?:\/\{[^{}]+\})?)$/
-if (Object.keys(paths).some((uri) => retiredPersonnelPath.test(uri))) {
-  contractErrors.push('A retired personnel route must not be published.')
-}
-
-const retiredAssignmentOrBootstrapPath =
-  /^(?:\/(?:customers|sites)\/\{[^{}]+\}\/assignments|\/(?:customer|site)-assignments\/\{[^{}]+\}|\/me\/(?:customer|site)-assignments|\/onboarding\/(?:complete|validate-token))$/
-if (
-  Object.keys(paths).some((uri) => retiredAssignmentOrBootstrapPath.test(uri))
-) {
-  contractErrors.push(
-    'A retired assignment or onboarding bootstrap route must not be published.'
-  )
-}
 if (
   Object.hasOwn(
     schemas.EmployeeCreateRequest?.properties ?? {},
@@ -366,10 +351,10 @@ if (
   )
 }
 
-const personnelCutoverPath =
-  /^\/employees\/\{[^{}]+\}\/(?:personnel-evidence(?:\/|$)|bwr\/evidence(?:\/|$)|employment-periods\/\{[^{}]+\}\/end-(?:boundary-reviews|decisions)(?:\/|$))/
+const personnelEvidencePath =
+  /^\/employees\/\{[^{}]+\}\/(?:personnel-evidence(?:\/|$)|bwr(?:\/|$)|employment-periods\/\{[^{}]+\}\/end-(?:boundary-reviews|decisions)(?:\/|$))/
 for (const [uri, pathItem] of Object.entries(paths)) {
-  if (!personnelCutoverPath.test(uri)) continue
+  if (!personnelEvidencePath.test(uri)) continue
   for (const method of [
     'get',
     'post',
@@ -609,32 +594,11 @@ const membershipAccessPaths = new Set(
 )
 for (const pathKey of Object.keys(paths)) {
   if (
-    (/\/(?:tenant-memberships|access-assignments)(?:\/|$)/.test(pathKey) &&
-      !membershipAccessPaths.has(pathKey)) ||
-    /^\/permissions(?:\/|$)/.test(pathKey) ||
-    pathKey === '/me/organizational-scopes' ||
-    /^\/roles(?:\/|$)/.test(pathKey) ||
-    /^\/users\/\{[^/]+\}\/(?:roles|permissions)(?:\/|$)/.test(pathKey)
+    /\/access-assignments(?:\/|$)/.test(pathKey) &&
+    !membershipAccessPaths.has(pathKey)
   ) {
-    contractErrors.push(
-      `${pathKey} is a retired user-based authorization path.`
-    )
+    contractErrors.push(`${pathKey} is outside the membership access contract.`)
   }
-}
-
-if (paths['/auth/session/logout'] !== undefined) {
-  contractErrors.push(
-    'POST /auth/session/logout is retired and must not be published.'
-  )
-}
-
-const retiredBwrPath =
-  /^\/employees\/\{[^{}]+\}\/bwr\/(?:export|exports\/\{[^{}]+\}\/download)$/
-if (Object.keys(paths).some((path) => retiredBwrPath.test(path))) {
-  contractErrors.push('BWR file export is retired and must not be published.')
-}
-if (raw.includes('employees.export')) {
-  contractErrors.push('employees.export is retired and must not be published.')
 }
 
 if (

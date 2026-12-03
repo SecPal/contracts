@@ -3194,12 +3194,12 @@ test('guard rejects weakened conditional count and relationship schemas', () => 
   assert.match(result.stderr, /CustomerEstablishmentRelationship/)
 })
 
-test('guard rejects restored legacy access assignment fields on Customer and Site', () => {
+test('guard requires explicit field inventories on Customer and Site', () => {
   const candidate = structuredClone(contract)
-  candidate.components.schemas.Customer.properties.assignments = {
+  candidate.components.schemas.Customer.properties.synthetic_extra = {
     type: 'array',
   }
-  candidate.components.schemas.Site.properties.assigned_users_count = {
+  candidate.components.schemas.Site.properties.synthetic_extra = {
     $ref: '#/components/schemas/NonNegativeRelationshipCount',
   }
 
