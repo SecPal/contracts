@@ -5,8 +5,7 @@ openapi: 3.1.0
 info:
   title: SecPal API
   description: |
-    SecPal is the operations software for German private security services.
-    This API is the backend powering guard book, shift planning, and operational workflows.
+    SecPal is open-source software for professional security operations.
 
     ## Security
 
