@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-test('preflight installs the locked dependencies and invokes validation once', () => {
+test('preflight checks domains before installing the locked graph and validates once', () => {
   const directory = mkdtempSync(join(tmpdir(), 'contracts-preflight-'))
   try {
     mkdirSync(join(directory, 'scripts'))
@@ -26,10 +26,13 @@ test('preflight installs the locked dependencies and invokes validation once', (
       new URL('./preflight.sh', import.meta.url),
       join(directory, 'scripts/preflight.sh')
     )
-    writeFileSync(join(directory, 'scripts/check-domains.sh'), 'exit 0\n')
+    writeFileSync(
+      join(directory, 'scripts/check-domains.sh'),
+      "printf 'domains\\n' >> preflight-calls.log\n"
+    )
     writeFileSync(
       join(directory, 'bin/npm'),
-      '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> npm-calls.log\n',
+      '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> preflight-calls.log\n',
       { mode: 0o755 }
     )
     for (const executable of ['bin/reuse', 'node_modules/.bin/markdownlint']) {
@@ -62,8 +65,8 @@ test('preflight installs the locked dependencies and invokes validation once', (
     })
     assert.equal(result.status, 0, result.stderr)
     assert.equal(
-      readFileSync(join(directory, 'npm-calls.log'), 'utf8'),
-      'ci\nrun validate\n'
+      readFileSync(join(directory, 'preflight-calls.log'), 'utf8'),
+      'domains\nci\nrun validate\n'
     )
   } finally {
     rmSync(directory, { recursive: true, force: true })

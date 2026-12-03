@@ -69,6 +69,7 @@ else
   fi
 fi
 
+bash scripts/check-domains.sh
 npm ci
 npm run validate
 ./node_modules/.bin/markdownlint --config .markdownlint.json --dot '**/*.md' \
@@ -76,6 +77,5 @@ npm run validate
 if command -v reuse >/dev/null 2>&1; then
   reuse lint
 fi
-bash scripts/check-domains.sh
 
 echo "Contracts preflight passed."
