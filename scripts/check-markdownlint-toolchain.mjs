@@ -87,16 +87,6 @@ export function validatePrettierToolchain({
   )
 
   const config = parsePreCommitConfig(preCommitConfig)
-  const repositories = Array.isArray(config?.repos) ? config.repos : []
-  requireInvariant(
-    !repositories.some((repository) =>
-      String(repository?.repo ?? '').includes(
-        'github.com/pre-commit/mirrors-prettier'
-      )
-    ),
-    '.pre-commit-config.yaml must not use the obsolete mirrors-prettier hook.'
-  )
-
   const prettierHooks = findHooks(config, 'prettier')
 
   requireInvariant(

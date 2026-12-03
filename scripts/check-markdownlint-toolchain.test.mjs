@@ -112,17 +112,17 @@ test('derives the Prettier versions from package.json and package-lock.json', ()
   )
 })
 
-test('rejects the obsolete Prettier mirror', () => {
+test('requires the repository-local Prettier hook', () => {
   const config = `---
 repos:
-  - repo: https://github.com/pre-commit/mirrors-prettier
-    rev: obsolete
+  - repo: https://github.com/example/format-hook
+    rev: v1.0.0
     hooks:
       - id: prettier`
 
   assert.throws(
     () => validate(config),
-    /must not use the obsolete mirrors-prettier hook/
+    /must use the repository-local toolchain/
   )
 })
 

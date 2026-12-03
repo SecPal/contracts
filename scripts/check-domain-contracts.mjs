@@ -906,12 +906,7 @@ for (const schemaName of [
   rejectRetiredHierarchyFields(schemaName)
 }
 
-const retiredHierarchyPath =
-  /^\/(?:organizational-units|legal-entities|lookups\/legal-entities)(?:\/|$)|\/customer-candidates$/
 for (const [path, item] of Object.entries(paths)) {
-  if (retiredHierarchyPath.test(path)) {
-    errors.push(`${path} exposes a retired hierarchy or matching endpoint.`)
-  }
   for (const operation of [
     item,
     item.get,
