@@ -29,5 +29,5 @@ credentials/
 .idea
 .vscode
 
-# Polyscope agent collaboration (local)
+# Local workspace context
 .context/

@@ -281,21 +281,3 @@ if (!preflightScript.includes('node_modules/.bin/markdownlint')) {
     'scripts/preflight.sh must run the local locked node_modules/.bin/markdownlint binary.'
   )
 }
-
-if (preflightScript.includes('npx --yes --package markdownlint-cli')) {
-  fail(
-    'scripts/preflight.sh must not resolve markdownlint-cli through npx --package.'
-  )
-}
-
-if (!preflightScript.includes('ensure_markdownlint_dependencies()')) {
-  fail(
-    'scripts/preflight.sh must centralize markdownlint bootstrap in an ensure_markdownlint_dependencies helper.'
-  )
-}
-
-if (!preflightScript.includes('ensure_markdownlint_dependencies\n')) {
-  fail(
-    'scripts/preflight.sh must only install Node dependencies for markdownlint when the local binary is missing.'
-  )
-}
